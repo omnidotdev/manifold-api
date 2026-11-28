@@ -32,18 +32,21 @@ describe("pruneEphemeralTokens", () => {
         token("broker:operator", now - 6 * DAY),
         token("broker:operator", now + DAY),
         token("broker:operator", null),
+        token("system:scanner", now - 8 * DAY),
+        token("system:scanner", now - DAY),
         token("user-1", now - 30 * DAY),
         token("oidc:ci", now - 30 * DAY),
       ]);
 
-    expect(await pruneEphemeralTokens(getDb(), now)).toBe(1);
+    expect(await pruneEphemeralTokens(getDb(), now)).toBe(2);
 
     const left = await getDb().select().from(apiTokenTable);
-    expect(left).toHaveLength(5);
+    expect(left).toHaveLength(6);
     expect(
       left.some(
         (row) =>
-          row.createdBy === "broker:operator" &&
+          row.createdBy !== "user-1" &&
+          row.createdBy !== "oidc:ci" &&
           row.expiresAt !== null &&
           new Date(row.expiresAt).getTime() < now - 7 * DAY,
       ),

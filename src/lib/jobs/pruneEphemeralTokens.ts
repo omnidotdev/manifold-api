@@ -2,6 +2,7 @@ import { and, inArray, like, lt, or } from "drizzle-orm";
 
 import { dbPool } from "lib/db";
 import { apiTokenTable } from "lib/db/schema";
+import { SCAN_TOKEN_CREATOR } from "lib/scan/token";
 
 /** Default prune interval: 6 hours */
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -11,10 +12,14 @@ const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * `createdBy` prefixes of the tokens the platform mints for itself, one per
- * build or deploy: the registry token broker (`broker:<subject>`). Their rows
- * pile up but are dead once expired, and the audit log keeps every mint
+ * build, deploy, or scan: the registry token broker (`broker:<subject>`) and
+ * the scan worker. Their rows pile up but are dead once expired, and the
+ * audit log keeps every brokered mint
  */
-const EPHEMERAL_CREATOR_PREFIXES: readonly string[] = ["broker:"];
+const EPHEMERAL_CREATOR_PREFIXES: readonly string[] = [
+  "broker:",
+  SCAN_TOKEN_CREATOR,
+];
 
 /** Rows deleted per statement */
 const BATCH_SIZE = 500;

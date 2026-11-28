@@ -1,5 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 
+import { registryRequireAuth } from "lib/config/env.config";
 import { dbPool } from "lib/db";
 import {
   artifactTable,
@@ -8,6 +9,7 @@ import {
   scanResultTable,
 } from "lib/db/schema";
 import { scanImage, scanImageRef, scanningEnabled } from "lib/scan";
+import { withScanToken } from "lib/scan/token";
 
 /** Poll interval when scanning is idle: 1 minute. */
 const DEFAULT_INTERVAL_MS = 60_000;
@@ -28,6 +30,7 @@ const claimNext = async () =>
         digest: artifactTable.digest,
         repo: repositoryTable.name,
         namespace: namespaceTable.name,
+        namespaceId: namespaceTable.id,
       })
       .from(scanResultTable)
       .innerJoin(
@@ -60,8 +63,16 @@ const runScansOnce = async (): Promise<{ processed: boolean }> => {
   if (!job) return { processed: false };
 
   try {
-    const result = await scanImage(
-      scanImageRef(job.namespace, job.repo, job.digest),
+    // Pull with a read token of the image's own namespace (any namespace's
+    // private images, not only the one a static token could read)
+    const result = await withScanToken(
+      job.namespaceId,
+      (credentials) =>
+        scanImage(
+          scanImageRef(job.namespace, job.repo, job.digest),
+          credentials,
+        ),
+      { requireAuth: registryRequireAuth },
     );
     if (!result) {
       // Scanner unavailable (e.g. Trivy not installed) -> record as skipped.
