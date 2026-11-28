@@ -13,7 +13,7 @@ import { useGrafast } from "grafast/envelop";
 import { makeSchema } from "postgraphile";
 import webhooks from "webhooks";
 
-import { oidcApi, pluginsApi, tokensApi } from "lib/api";
+import { brokerApi, oidcApi, pluginsApi, tokensApi } from "lib/api";
 import cargoRouter from "lib/cargo/router";
 import appConfig from "lib/config/app.config";
 import {
@@ -42,6 +42,7 @@ import {
 } from "lib/graphql/plugins";
 import {
   startBlobGc,
+  startEphemeralTokenPrune,
   startSessionCleanup,
   startTagRetention,
   startVulnerabilityScans,
@@ -107,6 +108,9 @@ const retentionTimer = startTagRetention();
 
 // Start the vulnerability-scan worker (inert unless SCAN_ENABLED)
 const scanTimer = startVulnerabilityScans();
+
+// Start pruning of expired platform-minted tokens (brokered registry tokens)
+const tokenPruneTimer = startEphemeralTokenPrune();
 
 // Start federation sync if enabled
 const federationSyncTimer =
@@ -198,6 +202,8 @@ const app = new Elysia({
   .use(tokensApi)
   // OIDC trusted-publishing token exchange
   .use(oidcApi)
+  // Registry token broker (platform identities mint scoped tokens)
+  .use(brokerApi)
   // Federation admin routes
   .use(federationRouter)
   // Web content routes (/@namespace/repo/reference)
@@ -292,6 +298,7 @@ const shutdown = async (signal: string) => {
   clearInterval(gcTimer);
   clearInterval(retentionTimer);
   clearInterval(scanTimer);
+  clearInterval(tokenPruneTimer);
   if (federationSyncTimer) clearInterval(federationSyncTimer);
 
   // Stop accepting new connections

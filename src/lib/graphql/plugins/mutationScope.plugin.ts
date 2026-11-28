@@ -172,6 +172,31 @@ const RESOLVERS: Record<string, TargetResolver> = {
   deleteApiToken: (db, input) => orgOfApiToken(db, input.rowId as string),
 };
 
+/** Mutations whose patch may rename a namespace */
+const RENAME_MUTATIONS = new Set(["updateNamespace", "updateNamespaceByName"]);
+
+/**
+ * The current name of the namespace a rename mutation targets, or null when it
+ * does not exist (the mutation then fails on its own)
+ */
+const currentNamespaceName = async (
+  db: Db,
+  mutation: string,
+  input: Record<string, unknown>,
+): Promise<string | null> => {
+  if (mutation === "updateNamespaceByName") {
+    return typeof input.name === "string" ? input.name : null;
+  }
+  const rowId = input.rowId;
+  if (typeof rowId !== "string") return null;
+  const [row] = await db
+    .select({ name: namespaceTable.name })
+    .from(namespaceTable)
+    .where(eq(namespaceTable.id, rowId))
+    .limit(1);
+  return row?.name ?? null;
+};
+
 /**
  * Mutations that MUST resolve to a non-null target org. A namespace is the root
  * of the org-ownership chain (every other scoped entity resolves its org through
@@ -374,6 +399,21 @@ const createMutationScopePlugin = ({
       if (name === "createNamespace") {
         const nsName = asRecord(input.namespace).name;
         if (typeof nsName === "string" && isReservedNamespace(nsName)) {
+          setResultAndStopExecution({ errors: [reservedName()] });
+          return;
+        }
+      }
+
+      // A rename claims its new name just as a create does. A patch that
+      // repeats the namespace's current name renames nothing, so a namespace
+      // already holding a reserved name can still be edited
+      if (RENAME_MUTATIONS.has(name)) {
+        const newName = asRecord(input.patch).name;
+        if (
+          typeof newName === "string" &&
+          isReservedNamespace(newName) &&
+          newName !== (await currentNamespaceName(db, name, input))
+        ) {
           setResultAndStopExecution({ errors: [reservedName()] });
           return;
         }

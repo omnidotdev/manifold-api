@@ -16,7 +16,7 @@ Universal artifact registry for containers, Cargo crates, schemas, and WASM modu
 | GraphQL | `/graphql` | Schema management, namespace/repo CRUD, tokens |
 | OCI Distribution v2 | `/v2/` | Container image push/pull |
 | Cargo Registry | `/cargo/:namespace/` | `cargo publish`, `cargo install` |
-| REST | `/api/` | API token management |
+| REST | `/api/` | API token management, the registry token broker (`/api/broker/tokens`) |
 
 ## Quick Start
 
@@ -50,6 +50,7 @@ See `.env.local.template` for all available configuration options with descripti
 | `BLOB_STORAGE_BACKEND` | `fs` | Storage backend (`fs` or `s3`) |
 | `BLOB_STORAGE_DIR` | `.blobs` | Filesystem storage directory |
 | `FEDERATION_ENABLED` | `false` | Enable federation proxy |
+| `REGISTRY_TOKEN_BROKERS` | `[]` | Platform identities that may provision namespaces under a prefix and mint short-lived read or single-repository write tokens for them (see `.env.local.template`) |
 
 ## Development
 

@@ -10,8 +10,13 @@
  *   identity. Names Omni already owns are unaffected (creation is blocked, not
  *   existing rows), and first-party namespaces are seeded directly.
  *
- * Matching is case-insensitive. This is a denylist for NEW namespace creation;
- * it does not touch namespaces that already exist.
+ * - Names the platform provisions itself: Fractal keeps each project's images
+ *   in a namespace of its own, `fractal-<project>`, created by the registry
+ *   token broker (`lib/broker`), never by a tenant.
+ *
+ * Matching is case-insensitive. This is a denylist for NEW names, applied when
+ * a namespace is created or renamed; it does not touch namespaces that already
+ * exist.
  */
 const RESERVED = new Set<string>([
   // routing / system
@@ -79,8 +84,20 @@ const RESERVED = new Set<string>([
   "manifold",
   "gatekeeper",
   "official",
+  "fractal",
 ]);
 
+/** Name prefixes reserved the same way, for families of platform namespaces */
+const RESERVED_PREFIXES: readonly string[] = [
+  // the per-project image namespaces the registry token broker provisions
+  "fractal-",
+];
+
 /** Whether a namespace name may not be claimed by a tenant. Case-insensitive. */
-export const isReservedNamespace = (name: string): boolean =>
-  RESERVED.has(name.trim().toLowerCase());
+export const isReservedNamespace = (name: string): boolean => {
+  const normalized = name.trim().toLowerCase();
+  return (
+    RESERVED.has(normalized) ||
+    RESERVED_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+  );
+};

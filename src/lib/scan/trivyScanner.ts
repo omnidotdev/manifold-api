@@ -32,7 +32,14 @@ export interface TrivyScan {
  */
 export const scanImageWithTrivy = async (
   imageRef: string,
-  { insecure = false }: { insecure?: boolean } = {},
+  {
+    insecure = false,
+    credentials,
+  }: {
+    insecure?: boolean;
+    /** Registry credentials for this pull (Trivy's TRIVY_USERNAME/PASSWORD) */
+    credentials?: { username: string; password: string };
+  } = {},
 ): Promise<TrivyScan | null> => {
   if (!(await trivyAvailable())) return null;
 
@@ -50,6 +57,15 @@ export const scanImageWithTrivy = async (
   const proc = Bun.spawn(["trivy", ...args], {
     stdout: "pipe",
     stderr: "pipe",
+    // Credentials go through the environment, never argv, so they stay out of
+    // the process list
+    env: credentials
+      ? {
+          ...process.env,
+          TRIVY_USERNAME: credentials.username,
+          TRIVY_PASSWORD: credentials.password,
+        }
+      : process.env,
   });
   const [stdout, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),

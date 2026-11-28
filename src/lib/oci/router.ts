@@ -23,7 +23,7 @@
  * does not allow multi-segment dynamic segments (names with slashes).
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { Elysia } from "elysia";
 
 import {
@@ -72,6 +72,7 @@ import {
 } from "lib/oci/chunkStore";
 import { computeDigest } from "lib/oci/digest";
 import * as ociErrors from "lib/oci/errors";
+import { parseRepoName, resolveMountSource } from "lib/oci/mount";
 import {
   STORAGE_METER,
   storageDeleteDelta,
@@ -88,18 +89,6 @@ const FLAGS = {
 // =============================================================================
 // Helpers
 // =============================================================================
-
-/**
- * Parse repository name into namespace and repository.
- * Handles both "namespace/repo" and "repo" (defaults to "library").
- */
-const parseRepoName = (name: string): { namespace: string; repo: string } => {
-  const parts = name.split("/");
-  if (parts.length === 1) {
-    return { namespace: "library", repo: parts[0] };
-  }
-  return { namespace: parts[0], repo: parts.slice(1).join("/") };
-};
 
 /**
  * Get repository by namespace and name.
@@ -997,7 +986,9 @@ const handleHeadBlob = async (
  * OCI cross-repo blob mount: POST /v2/<name>/blobs/uploads/?mount=<digest>&from=<repo>.
  * Blobs are content-addressed and stored globally by digest, so "mounting" a
  * layer that already exists just links it into the target repo (no re-upload,
- * no data copy) and returns 201. On any miss it falls back to a normal upload
+ * no data copy) and returns 201. With registry auth on, the blob may only come
+ * from the named `from` repository and only when the request may read it
+ * (see `resolveMountSource`). On any miss it falls back to a normal upload
  * session (202), which is spec-compliant.
  * @see https://github.com/opencontainers/distribution-spec/blob/main/spec.md#mounting-a-blob-from-another-repository
  */
@@ -1005,6 +996,7 @@ const handleMountBlob = async (
   name: string,
   mountDigest: string,
   fromRepo: string | undefined,
+  authHeader: string | null,
   set: { status?: number | string; headers: Record<string, string | number> },
 ) => {
   const { namespace, repo } = parseRepoName(name);
@@ -1019,36 +1011,15 @@ const handleMountBlob = async (
     return repoData.limitError.body;
   }
 
-  // Locate the source blob. Prefer the named `from` repo, then fall back to any
-  // repo holding it (global content-addressed dedup). When REGISTRY_REQUIRE_AUTH
-  // is enabled the write to `name` was already authorized; the digest itself is
-  // the capability (you must already possess the content to know it).
-  let source: typeof artifactTable.$inferSelect | undefined;
-  if (fromRepo) {
-    const { namespace: fromNs, repo: fromName } = parseRepoName(fromRepo);
-    const fromData = await getRepository(fromNs, fromName);
-    if (fromData) {
-      const [row] = await dbPool
-        .select()
-        .from(artifactTable)
-        .where(
-          and(
-            eq(artifactTable.repositoryId, fromData.repository.id),
-            eq(artifactTable.digest, mountDigest),
-          ),
-        )
-        .limit(1);
-      source = row;
-    }
-  }
-  if (!source) {
-    const [row] = await dbPool
-      .select()
-      .from(artifactTable)
-      .where(eq(artifactTable.digest, mountDigest))
-      .limit(1);
-    source = row;
-  }
+  // Locate the source blob. The write to `name` was already authorized; a
+  // digest is not a read capability (a digest leaks through manifests, build
+  // caches, and logs), so with auth on the source must be a repository this
+  // request may read, never any repository holding the digest
+  const source = await resolveMountSource(mountDigest, fromRepo, {
+    requireAuth: registryRequireAuth,
+    canRead: async (fromNs, fromName) =>
+      (await authorizeOci(fromNs, fromName, "read", authHeader)).ok,
+  });
 
   // Only a real stored blob can be mounted; otherwise start a normal upload.
   if (!source?.storagePath) {
@@ -1241,6 +1212,84 @@ const parseContentLength = (request: Request): number | undefined => {
   return Number.isNaN(n) || n < 0 ? undefined : n;
 };
 
+/**
+ * The storage path of a blob this registry already stores for `digest`, or
+ * undefined. Blob storage is global and keyed by digest, so an upload of a
+ * digest that is already stored must never write (or, on a mismatch, delete)
+ * that key: another repository's layer lives there.
+ */
+const storedBlobPath = async (
+  digest: string | undefined,
+): Promise<string | undefined> => {
+  if (!digest) return undefined;
+  const [row] = await dbPool
+    .select({ storagePath: artifactTable.storagePath })
+    .from(artifactTable)
+    .where(
+      and(
+        eq(artifactTable.digest, digest),
+        isNotNull(artifactTable.storagePath),
+      ),
+    )
+    .limit(1);
+  if (!row?.storagePath) return undefined;
+  return (await storage.exists(digest)) ? row.storagePath : undefined;
+};
+
+/** Read a stream to its end without keeping it (hashing it on the way) */
+const drain = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+  const reader = stream.getReader();
+  for (;;) {
+    const { done } = await reader.read();
+    if (done) return;
+  }
+};
+
+/**
+ * Store an upload's bytes under its digest, verified against `expectedDigest`.
+ *
+ * A digest the registry already stores is only verified, never written, so a
+ * push can neither replace another repository's layer with other bytes nor,
+ * declaring that digest and sending something else, get it deleted. A new
+ * digest is written under its key and removed again on a mismatch.
+ */
+const storeVerifiedBlob = async (
+  expectedDigest: string | undefined,
+  source: ReadableStream<Uint8Array>,
+  size: number | undefined,
+): Promise<
+  | { ok: true; digest: string; size: number; storagePath: string }
+  | { ok: false; computedDigest: string }
+> => {
+  const existing = await storedBlobPath(expectedDigest);
+  const { stream, result } = createHashingStream(source);
+  let storagePath: string;
+  if (existing) {
+    await drain(stream);
+    storagePath = existing;
+  } else {
+    storagePath = await storage.putStream(
+      expectedDigest ?? "pending",
+      stream,
+      size,
+    );
+  }
+  const { digest: computedDigest, size: computedSize } = await result;
+
+  if (expectedDigest && computedDigest !== expectedDigest) {
+    if (!existing) {
+      // Remove the mis-keyed object this upload just wrote
+      try {
+        await storage.delete(expectedDigest);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+    return { ok: false, computedDigest };
+  }
+  return { ok: true, digest: computedDigest, size: computedSize, storagePath };
+};
+
 const handleCompleteUpload = async (
   name: string,
   uuid: string,
@@ -1278,15 +1327,13 @@ const handleCompleteUpload = async (
   // leaves `request.body` an unread stream for octet-stream blob writes.
   if (session.offset === 0 && request.body) {
     // storage keys off the digest; the digest is only known after streaming, so
-    // stage under the client-declared digest and verify what we computed matches
-    const storageKey = expectedDigest ?? "pending";
-    const { stream, result } = createHashingStream(request.body);
-
-    let storagePath: string;
+    // store under the client-declared digest and verify what we computed
+    // matches (see storeVerifiedBlob: an already stored digest is never written)
+    let stored: Awaited<ReturnType<typeof storeVerifiedBlob>>;
     try {
-      storagePath = await storage.putStream(
-        storageKey,
-        stream,
+      stored = await storeVerifiedBlob(
+        expectedDigest,
+        request.body,
         parseContentLength(request),
       );
     } catch (err) {
@@ -1294,18 +1341,13 @@ const handleCompleteUpload = async (
       throw err;
     }
 
-    const { digest: computedDigest, size } = await result;
-
-    if (expectedDigest && computedDigest !== expectedDigest) {
-      // Remove the mis-keyed object staged under the declared digest
-      try {
-        await storage.delete(storageKey);
-      } catch {
-        // Best-effort cleanup
-      }
+    if (!stored.ok) {
       await cleanupSession(uuid);
       set.status = 400;
-      return ociErrors.digestInvalid(expectedDigest, computedDigest);
+      return ociErrors.digestInvalid(
+        expectedDigest ?? "",
+        stored.computedDigest,
+      );
     }
 
     return finalizeBlobUpload(
@@ -1314,9 +1356,9 @@ const handleCompleteUpload = async (
       namespace,
       repo,
       uuid,
-      computedDigest,
-      size,
-      storagePath,
+      stored.digest,
+      stored.size,
+      stored.storagePath,
       set,
     );
   }
@@ -1353,25 +1395,14 @@ const handleCompleteUpload = async (
   }
 
   // Stream the assembled file to storage, hashing inline (single pass, O(1)
-  // memory, no `tee()` fan-out that would buffer the whole blob)
-  const { stream: hashingStream, result } = createHashingStream(blobStream);
-  const storagePath = await storage.putStream(
-    expectedDigest ?? "pending",
-    hashingStream,
-    blobSize,
-  );
-  const { digest: computedDigest } = await result;
+  // memory, no `tee()` fan-out that would buffer the whole blob); an already
+  // stored digest is only verified, never written
+  const stored = await storeVerifiedBlob(expectedDigest, blobStream, blobSize);
 
-  if (expectedDigest && computedDigest !== expectedDigest) {
-    // Clean up the incorrectly-keyed blob from storage
-    try {
-      await storage.delete(expectedDigest);
-    } catch {
-      // Best-effort cleanup
-    }
+  if (!stored.ok) {
     await cleanupSession(uuid);
     set.status = 400;
-    return ociErrors.digestInvalid(expectedDigest, computedDigest);
+    return ociErrors.digestInvalid(expectedDigest ?? "", stored.computedDigest);
   }
 
   return finalizeBlobUpload(
@@ -1380,9 +1411,9 @@ const handleCompleteUpload = async (
     namespace,
     repo,
     uuid,
-    computedDigest,
+    stored.digest,
     blobSize,
-    storagePath,
+    stored.storagePath,
     set,
   );
 };
@@ -1814,7 +1845,14 @@ const ociRouter = new Elysia({ prefix: "/v2" })
           const q = query as Record<string, string>;
           // Cross-repo mount (?mount=<digest>&from=<repo>) links an existing
           // blob without re-upload; otherwise start a normal upload session.
-          if (q.mount) return handleMountBlob(route.name, q.mount, q.from, set);
+          if (q.mount)
+            return handleMountBlob(
+              route.name,
+              q.mount,
+              q.from,
+              request.headers.get("authorization"),
+              set,
+            );
           return handleStartUpload(route.name, set);
         }
         break;

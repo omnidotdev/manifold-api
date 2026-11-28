@@ -222,6 +222,91 @@ describe("GraphQL mutation isolation (integrity)", () => {
     expect(row).toBeUndefined();
   });
 
+  test("cannot claim a name under a reserved platform prefix", async () => {
+    const result = await guardedClient(orgBMember).execute(
+      /* GraphQL */ `
+        mutation ($input: CreateNamespaceInput!) {
+          createNamespace(input: $input) { namespace { rowId } }
+        }
+      `,
+      {
+        input: {
+          namespace: { name: "fractal-matterforge", organizationId: ORG_B },
+        },
+      },
+    );
+
+    expect(result.errors).toBeDefined();
+    const [row] = await getTestDb()
+      .db.select()
+      .from(namespaceTable)
+      .where(eq(namespaceTable.name, "fractal-matterforge"));
+    expect(row).toBeUndefined();
+  });
+
+  test("cannot rename a namespace onto a reserved name", async () => {
+    const { nsB } = await seed();
+
+    for (const [mutation, input] of [
+      [
+        /* GraphQL */ `
+          mutation ($input: UpdateNamespaceInput!) {
+            updateNamespace(input: $input) { namespace { rowId } }
+          }
+        `,
+        { rowId: nsB.id, patch: { name: "fractal-core" } },
+      ],
+      [
+        /* GraphQL */ `
+          mutation ($input: UpdateNamespaceByNameInput!) {
+            updateNamespaceByName(input: $input) { namespace { rowId } }
+          }
+        `,
+        { name: "org-b-ns", patch: { name: "omni" } },
+      ],
+    ] as const) {
+      const result = await guardedClient(orgBMember).execute(mutation, {
+        input,
+      });
+      expect(result.errors).toBeDefined();
+    }
+
+    const [row] = await getTestDb()
+      .db.select()
+      .from(namespaceTable)
+      .where(eq(namespaceTable.id, nsB.id));
+    expect(row?.name).toBe("org-b-ns");
+  });
+
+  test("a patch repeating a reserved current name still applies", async () => {
+    const { db } = getTestDb();
+    const ns = await namespaceFactory.create(db, {
+      name: "fractal",
+      organizationId: ORG_B,
+    });
+
+    const result = await guardedClient(orgBMember).execute(
+      /* GraphQL */ `
+        mutation ($input: UpdateNamespaceInput!) {
+          updateNamespace(input: $input) { namespace { rowId } }
+        }
+      `,
+      {
+        input: {
+          rowId: ns.id,
+          patch: { name: "fractal", description: "platform images" },
+        },
+      },
+    );
+
+    expect(result.errors).toBeUndefined();
+    const [row] = await db
+      .select()
+      .from(namespaceTable)
+      .where(eq(namespaceTable.id, ns.id));
+    expect(row?.description).toBe("platform images");
+  });
+
   test("CAN create a namespace in the caller's own org", async () => {
     const result = await guardedClient(orgBMember).execute(
       /* GraphQL */ `

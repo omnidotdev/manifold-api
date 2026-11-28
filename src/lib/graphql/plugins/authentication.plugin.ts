@@ -4,6 +4,7 @@ import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import ms from "ms";
 
+import { isPlatformToken } from "lib/auth/platformTokens";
 import { hashToken, isValidTokenFormat } from "lib/auth/token";
 import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
 import { dbPool } from "lib/db";
@@ -193,6 +194,11 @@ const resolveFromApiToken = async (
     .limit(1);
 
   if (!tokenRecord) return null;
+
+  // A platform-minted registry token (a Fractal build's push token, a
+  // project's pull token, a scan token) acts for its namespace's organization
+  // here, the platform's own, and its holder is a tenant build: refuse it
+  if (isPlatformToken(tokenRecord.createdBy)) return null;
 
   // update last used timestamp (fire and forget)
   dbPool
