@@ -1,8 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 
+import { authenticateRegistryToken } from "lib/auth/registryToken";
 import { generateApiToken } from "lib/auth/token";
+import { authenticateCargoToken } from "lib/cargo/auth";
 import { apiTokenTable } from "lib/db/schema";
+import { authenticateNpmToken } from "lib/npm/auth";
 import { namespaceFactory } from "test/factories";
 import { makeYogaServer } from "test/util/server";
 
@@ -65,5 +68,29 @@ describe("platform-minted tokens on GraphQL", () => {
     const response = await query(await tokenFor("user-1"));
     const json = (await response.json()) as { errors?: unknown };
     expect(json.errors).toBeUndefined();
+  });
+});
+
+describe("platform-minted tokens on the package registries and webhooks", () => {
+  beforeEach(async () => {
+    await getDb().execute(sql`TRUNCATE TABLE api_token, namespace CASCADE`);
+  });
+
+  test("npm, cargo, and the registry-token routes refuse them and accept user tokens", async () => {
+    const platform = await tokenFor(
+      "broker:system:serviceaccount:fractal-system:fractal-operator",
+    );
+    const user = await tokenFor("user-1");
+    // cargo sends the bare token, the others a Bearer header
+    const header = (token: string, bare: boolean) =>
+      bare ? token : `Bearer ${token}`;
+    for (const [authenticate, bare] of [
+      [authenticateRegistryToken, false],
+      [authenticateNpmToken, false],
+      [authenticateCargoToken, true],
+    ] as const) {
+      expect(await authenticate(header(platform, bare))).toBeNull();
+      expect(await authenticate(header(user, bare))).not.toBeNull();
+    }
   });
 });

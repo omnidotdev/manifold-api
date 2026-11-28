@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
+import { isPlatformToken } from "lib/auth/platformTokens";
 import { hashToken, isValidTokenFormat } from "lib/auth/token";
 import { dbPool } from "lib/db";
 import { apiTokenTable } from "lib/db/schema";
@@ -44,6 +45,11 @@ export const authenticateRegistryToken = async (
     .limit(1);
 
   if (!row) return null;
+
+  // Platform-minted tokens are for the OCI registry only: a Fractal build's
+  // push token here would publish any package of its namespace, or (webhooks)
+  // act for the platform organization (lib/auth/platformTokens)
+  if (isPlatformToken(row.createdBy)) return null;
 
   if (row.expiresAt && new Date(row.expiresAt) < new Date()) return null;
 
