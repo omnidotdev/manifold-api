@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 
@@ -29,13 +29,19 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
  * blob in the source is skipped, not copied half.
  *
  * Usage (dry run unless `--apply`):
- *   DATABASE_URL=postgres://... bun src/scripts/registry/copyImages.ts <plan.json> [--apply]
+ *   DATABASE_URL=postgres://... bun src/scripts/registry/copyImages.ts <plan.json> \
+ *     --org <organization id> [--target-prefix fractal-] [--apply]
  *
  * The plan is a JSON array of
  *   { "from": "omni/website", "to": "fractal-matterforge/website",
  *     "images": [{ "digest": "sha256:...", "tag": "<commit sha>" }] }
- * The target namespace must exist (the registry token broker provisions it);
- * a missing target repository is created private.
+ * The target namespace must exist (the registry token broker provisions it),
+ * start with the target prefix, and belong to `--org`, so a slip in a plan can
+ * never copy private images into a namespace someone else reads; a missing
+ * target repository is created private. A tag the target already uses for
+ * another image skips that image (reported), and each copied tag keeps the
+ * source tag's timestamps, so tag retention (newest first) does not count old
+ * copies as new pushes.
  */
 
 /** One source-to-target move */
@@ -53,9 +59,18 @@ type ImageOutcome =
       digest: string;
       tag: string;
       rows: number;
-      tagged: boolean;
+      /** `created`, or `existing` when the target already tags this image so */
+      tagged: "created" | "existing";
     }
   | { from: string; to: string; digest: string; tag: string; skipped: string };
+
+/** Where copies may land */
+interface CopyTarget {
+  /** Every target namespace's name starts with it (e.g. `fractal-`) */
+  namespacePrefix: string;
+  /** The organization every target namespace must belong to */
+  organizationId: string;
+}
 
 type Db = NodePgDatabase<Record<string, unknown>>;
 
@@ -173,7 +188,7 @@ const collectImage = async (
 export const copyImages = async (
   db: Db,
   plan: CopyPlanEntry[],
-  { apply }: { apply: boolean },
+  { apply, target: allowed }: { apply: boolean; target: CopyTarget },
 ): Promise<ImageOutcome[]> => {
   const outcomes: ImageOutcome[] = [];
   for (const entry of plan) {
@@ -199,6 +214,18 @@ export const copyImages = async (
       .limit(1);
     if (!namespace) {
       outcomes.push(...skipAll("target namespace not found"));
+      continue;
+    }
+    if (!namespace.name.startsWith(allowed.namespacePrefix)) {
+      outcomes.push(
+        ...skipAll("target namespace is outside the target prefix"),
+      );
+      continue;
+    }
+    if (namespace.organizationId !== allowed.organizationId) {
+      outcomes.push(
+        ...skipAll("target namespace belongs to another organization"),
+      );
       continue;
     }
 
@@ -230,8 +257,37 @@ export const copyImages = async (
         });
         continue;
       }
+
+      // A tag the target already uses for another image is never moved, and
+      // an untagged copy would be collected, so such an image is skipped
+      const existingTag = target
+        ? (
+            await db
+              .select({ digest: artifactTable.digest })
+              .from(tagTable)
+              .innerJoin(
+                artifactTable,
+                eq(tagTable.artifactId, artifactTable.id),
+              )
+              .where(
+                and(
+                  eq(tagTable.repositoryId, target.repository.id),
+                  eq(tagTable.name, image.tag),
+                ),
+              )
+              .limit(1)
+          )[0]
+        : undefined;
+      if (existingTag && existingTag.digest !== image.digest) {
+        outcomes.push({
+          ...base,
+          skipped: "the target already uses this tag for another image",
+        });
+        continue;
+      }
+      const tagged = existingTag ? "existing" : "created";
       if (!apply || !target) {
-        outcomes.push({ ...base, rows: artifacts.length, tagged: true });
+        outcomes.push({ ...base, rows: artifacts.length, tagged });
         continue;
       }
 
@@ -264,21 +320,42 @@ export const copyImages = async (
           ),
         )
         .limit(1);
-      const tagged = manifest
-        ? (
-            await db
-              .insert(tagTable)
-              .values({
-                repositoryId,
-                artifactId: manifest.id,
-                name: image.tag,
+      if (manifest && !existingTag) {
+        // Keep the source's age: retention keeps the newest tags first
+        const sourceManifest = artifacts.find((a) => a.digest === image.digest);
+        const [sourceTag] = sourceManifest
+          ? await db
+              .select({
+                createdAt: tagTable.createdAt,
+                updatedAt: tagTable.updatedAt,
               })
-              .onConflictDoNothing({
-                target: [tagTable.repositoryId, tagTable.name],
-              })
-              .returning({ id: tagTable.id })
-          ).length > 0
-        : false;
+              .from(tagTable)
+              .where(
+                and(
+                  eq(tagTable.repositoryId, source.repository.id),
+                  eq(tagTable.artifactId, sourceManifest.id),
+                ),
+              )
+              .orderBy(desc(tagTable.updatedAt))
+              .limit(1)
+          : [];
+        const when = sourceTag ?? {
+          createdAt: sourceManifest?.createdAt,
+          updatedAt: sourceManifest?.createdAt,
+        };
+        await db
+          .insert(tagTable)
+          .values({
+            repositoryId,
+            artifactId: manifest.id,
+            name: image.tag,
+            ...(when.createdAt ? { createdAt: when.createdAt } : {}),
+            ...(when.updatedAt ? { updatedAt: when.updatedAt } : {}),
+          })
+          .onConflictDoNothing({
+            target: [tagTable.repositoryId, tagTable.name],
+          });
+      }
       outcomes.push({ ...base, rows: inserted.length, tagged });
     }
   }
@@ -290,15 +367,29 @@ const main = async (): Promise<void> => {
   if (!connectionString) throw new Error("DATABASE_URL is required");
   const planPath = process.argv[2];
   if (!planPath) {
-    throw new Error("usage: copyImages.ts <plan.json> [--apply]");
+    throw new Error(
+      "usage: copyImages.ts <plan.json> --org <organization id> [--target-prefix fractal-] [--apply]",
+    );
   }
   const apply = process.argv.includes("--apply");
+  const flag = (name: string) => {
+    const index = process.argv.indexOf(name);
+    return index === -1 ? undefined : process.argv[index + 1];
+  };
+  const organizationId = flag("--org");
+  if (!organizationId) {
+    throw new Error("--org <organization id> is required");
+  }
+  const namespacePrefix = flag("--target-prefix") ?? "fractal-";
   const plan = parsePlan(JSON.parse(readFileSync(planPath, "utf8")));
 
   const pool = new Pool({ connectionString });
   const db = drizzle({ client: pool, casing: "snake_case" });
   try {
-    const outcomes = await copyImages(db, plan, { apply });
+    const outcomes = await copyImages(db, plan, {
+      apply,
+      target: { namespacePrefix, organizationId },
+    });
     for (const outcome of outcomes) {
       // biome-ignore lint/suspicious/noConsole: script output
       console.log(JSON.stringify(outcome));

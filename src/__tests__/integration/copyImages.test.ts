@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 
-import { artifactTable, repositoryTable, tagTable } from "lib/db/schema";
+import {
+  artifactTable,
+  namespaceTable,
+  repositoryTable,
+  tagTable,
+} from "lib/db/schema";
 import {
   copyImages,
   parsePlan,
@@ -19,6 +24,9 @@ const getDb = () => globalThis.__TEST_DATABASE__.db;
 const db = () => getDb() as any;
 
 const digest = (c: string) => `sha256:${c.repeat(64)}`;
+
+const PLATFORM_ORG = "33880602-cf32-4d8d-8db3-a4a9994c5d45";
+const TARGET = { namespacePrefix: "fractal-", organizationId: PLATFORM_ORG };
 const CONFIG = digest("c");
 const LAYER = digest("d");
 const MANIFEST = digest("e");
@@ -68,7 +76,10 @@ const seed = async ({ withLayer = true } = {}) => {
     isPublic: false,
   });
   await seedImage(source.id, "abc1234", withLayer);
-  await namespaceFactory.create(getDb(), { name: "fractal-matterforge" });
+  await namespaceFactory.create(getDb(), {
+    name: "fractal-matterforge",
+    organizationId: PLATFORM_ORG,
+  });
   return { source };
 };
 
@@ -97,7 +108,7 @@ describe("copyImages", () => {
 
   test("a dry run reports the copy and writes nothing", async () => {
     await seed();
-    const outcomes = await copyImages(db(), PLAN, { apply: false });
+    const outcomes = await copyImages(db(), PLAN, { apply: false, target: TARGET });
     expect(outcomes).toEqual([
       {
         from: "omni/website",
@@ -105,7 +116,7 @@ describe("copyImages", () => {
         digest: MANIFEST,
         tag: "abc1234",
         rows: 3,
-        tagged: true,
+        tagged: "created",
       },
     ]);
     const artifacts = await getDb().select().from(artifactTable);
@@ -114,8 +125,8 @@ describe("copyImages", () => {
 
   test("applied, the image resolves in the target and the source is untouched", async () => {
     const { source } = await seed();
-    const outcomes = await copyImages(db(), PLAN, { apply: true });
-    expect(outcomes[0]).toMatchObject({ rows: 3, tagged: true });
+    const outcomes = await copyImages(db(), PLAN, { apply: true, target: TARGET });
+    expect(outcomes[0]).toMatchObject({ rows: 3, tagged: "created" });
 
     const all = await getDb().select().from(artifactTable);
     expect(all).toHaveLength(6);
@@ -131,14 +142,14 @@ describe("copyImages", () => {
     expect((await rowsIn("website"))?.isPublic).toBe(false);
 
     // running it again changes nothing
-    const again = await copyImages(db(), PLAN, { apply: true });
-    expect(again[0]).toMatchObject({ rows: 0, tagged: false });
+    const again = await copyImages(db(), PLAN, { apply: true, target: TARGET });
+    expect(again[0]).toMatchObject({ rows: 0, tagged: "existing" });
     expect(await getDb().select().from(artifactTable)).toHaveLength(6);
   });
 
   test("an image missing a referenced blob is skipped, not copied half", async () => {
     await seed({ withLayer: false });
-    const outcomes = await copyImages(db(), PLAN, { apply: true });
+    const outcomes = await copyImages(db(), PLAN, { apply: true, target: TARGET });
     expect(outcomes[0]).toMatchObject({
       skipped: "source lacks 1 referenced blob(s)",
     });
@@ -156,9 +167,82 @@ describe("copyImages", () => {
           images: [{ digest: MANIFEST, tag: "abc1234" }],
         },
       ]),
-      { apply: true },
+      { apply: true, target: TARGET },
     );
     expect(outcomes[0]).toMatchObject({ skipped: "target namespace not found" });
+  });
+
+  test("the copied tag keeps the source tag's age", async () => {
+    const { source } = await seed();
+    const old = "2026-01-02T03:04:05.000Z";
+    await getDb()
+      .update(tagTable)
+      .set({ createdAt: old, updatedAt: old })
+      .where(eq(tagTable.repositoryId, source.id));
+    await copyImages(db(), PLAN, { apply: true, target: TARGET });
+    const tags = await getDb().select().from(tagTable);
+    const target = tags.find((t) => t.repositoryId !== source.id);
+    expect(target?.updatedAt).toBeDefined();
+    expect(new Date(target?.updatedAt ?? 0).toISOString()).toBe(old);
+  });
+
+  test("a tag the target uses for another image skips that image", async () => {
+    await seed();
+    // the target already tags a different image abc1234
+    const [targetNs] = await getDb()
+      .select()
+      .from(namespaceTable)
+      .where(eq(namespaceTable.name, "fractal-matterforge"));
+    const targetRepo = await repositoryFactory.create(getDb(), {
+      namespaceId: targetNs!.id,
+      name: "website",
+      artifactType: "container",
+      isPublic: false,
+    });
+    const other = await artifactFactory.create(getDb(), {
+      repositoryId: targetRepo.id,
+      digest: digest("f"),
+      size: 1,
+      mediaType: "application/vnd.oci.image.manifest.v1+json",
+      content: "{}",
+    });
+    await getDb()
+      .insert(tagTable)
+      .values({ repositoryId: targetRepo.id, artifactId: other.id, name: "abc1234" });
+
+    for (const apply of [false, true]) {
+      const outcomes = await copyImages(db(), PLAN, { apply, target: TARGET });
+      expect(outcomes[0]).toMatchObject({
+        skipped: "the target already uses this tag for another image",
+      });
+    }
+    expect(await getDb().select().from(artifactTable)).toHaveLength(4);
+  });
+
+  test("never copies outside the target prefix or into another organization", async () => {
+    await seed();
+    await namespaceFactory.create(getDb(), {
+      name: "fractal-elsewhere",
+      organizationId: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+    });
+    await namespaceFactory.create(getDb(), {
+      name: "brian",
+      organizationId: PLATFORM_ORG,
+    });
+    for (const [to, reason] of [
+      ["fractal-elsewhere/website", "target namespace belongs to another organization"],
+      ["brian/website", "target namespace is outside the target prefix"],
+    ] as const) {
+      const outcomes = await copyImages(
+        db(),
+        parsePlan([
+          { from: "omni/website", to, images: [{ digest: MANIFEST, tag: "abc1234" }] },
+        ]),
+        { apply: true, target: TARGET },
+      );
+      expect(outcomes[0]).toMatchObject({ skipped: reason });
+    }
+    expect(await getDb().select().from(artifactTable)).toHaveLength(3);
   });
 
   test("a malformed plan is refused before anything runs", () => {
