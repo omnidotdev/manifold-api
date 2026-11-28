@@ -5,6 +5,16 @@ import { createRemoteJWKSet, customFetch, jwtVerify } from "jose";
 import type { SelectOidcIssuer } from "lib/db/schema";
 
 /**
+ * What verification needs to know about an issuer: a registered
+ * `oidc_issuer` row, or an issuer declared in config (the registry token
+ * broker's)
+ */
+export type OidcIssuerConfig = Pick<
+  SelectOidcIssuer,
+  "issuer" | "jwksUri" | "jwksAuthTokenPath" | "audience"
+>;
+
+/**
  * Cache of remote JWK sets keyed by JWKS URL. `createRemoteJWKSet` handles its
  * own key caching + rotation; this map just avoids rebuilding the fetcher per
  * request.
@@ -29,7 +39,7 @@ export const makeAuthedFetch =
     return fetchImpl(input, { ...init, headers });
   };
 
-const getJwks = (issuer: SelectOidcIssuer, jwksUri: string) => {
+const getJwks = (issuer: OidcIssuerConfig, jwksUri: string) => {
   let set = jwksCache.get(jwksUri);
   if (!set) {
     set = createRemoteJWKSet(
@@ -44,7 +54,7 @@ const getJwks = (issuer: SelectOidcIssuer, jwksUri: string) => {
 };
 
 /** Resolve an issuer's JWKS URL, via the explicit column or OIDC discovery. */
-const resolveJwksUri = async (issuer: SelectOidcIssuer): Promise<string> => {
+const resolveJwksUri = async (issuer: OidcIssuerConfig): Promise<string> => {
   if (issuer.jwksUri) return issuer.jwksUri;
 
   const base = issuer.issuer.endsWith("/")
@@ -73,7 +83,7 @@ const resolveJwksUri = async (issuer: SelectOidcIssuer): Promise<string> => {
  */
 export const verifyOidcToken = async (
   token: string,
-  issuer: SelectOidcIssuer,
+  issuer: OidcIssuerConfig,
 ): Promise<Record<string, unknown>> => {
   const jwksUri = await resolveJwksUri(issuer);
   const { payload } = await jwtVerify(token, getJwks(issuer, jwksUri), {

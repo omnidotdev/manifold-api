@@ -1,3 +1,5 @@
+import { parseRegistryTokenBrokers } from "lib/broker/config";
+
 import type { TrustedPublisherSeed } from "lib/oidc/seed";
 
 /**
@@ -115,6 +117,15 @@ export const {
   /** JSON array of declarative OIDC trusted-publisher bindings (set by Pulumi) */
   OIDC_TRUSTED_PUBLISHERS = "[]",
   /**
+   * JSON array of registry token brokers (set by Pulumi): platform identities
+   * that may provision namespaces under one prefix and mint short-lived tokens
+   * scoped to them (`lib/broker`). Each entry: `issuer`, `audience`, `subject`,
+   * `namespacePrefix` (ending in `-`), `organizationId`, and optionally
+   * `jwksUri`, `jwksAuthTokenPath`, `maxReadTtlSeconds`, `maxWriteTtlSeconds`,
+   * `allowPublicHost`. Empty (default) = no broker
+   */
+  REGISTRY_TOKEN_BROKERS = "[]",
+  /**
    * Public base URL of this API (e.g. https://api.manifold.omni.dev). Used to
    * recognize requests that arrived via the public gateway (which routes only
    * that hostname here) so anonymous OCI `/v2` writes from the open internet can
@@ -161,6 +172,10 @@ function parseTrustedPublishers(raw: string): TrustedPublisherSeed[] {
 
 export const oidcTrustedPublishers = parseTrustedPublishers(
   OIDC_TRUSTED_PUBLISHERS,
+);
+
+export const registryTokenBrokers = parseRegistryTokenBrokers(
+  REGISTRY_TOKEN_BROKERS,
 );
 
 export const isDevEnv = NODE_ENV === "development",
@@ -212,6 +227,10 @@ if (!BLOB_S3_BUCKET)
 if (oidcTrustedPublishers.length === 0)
   console.warn(
     "OIDC_TRUSTED_PUBLISHERS not set, OIDC trusted publishing has no bindings",
+  );
+if (registryTokenBrokers.length === 0)
+  console.warn(
+    "REGISTRY_TOKEN_BROKERS not set, registry token broker disabled",
   );
 if (!registryRequireAuth)
   console.warn(
