@@ -72,6 +72,7 @@ import {
 } from "lib/oci/chunkStore";
 import { computeDigest } from "lib/oci/digest";
 import * as ociErrors from "lib/oci/errors";
+import { parseRepoName, resolveMountSource } from "lib/oci/mount";
 import {
   STORAGE_METER,
   storageDeleteDelta,
@@ -88,18 +89,6 @@ const FLAGS = {
 // =============================================================================
 // Helpers
 // =============================================================================
-
-/**
- * Parse repository name into namespace and repository.
- * Handles both "namespace/repo" and "repo" (defaults to "library").
- */
-const parseRepoName = (name: string): { namespace: string; repo: string } => {
-  const parts = name.split("/");
-  if (parts.length === 1) {
-    return { namespace: "library", repo: parts[0] };
-  }
-  return { namespace: parts[0], repo: parts.slice(1).join("/") };
-};
 
 /**
  * Get repository by namespace and name.
@@ -997,7 +986,9 @@ const handleHeadBlob = async (
  * OCI cross-repo blob mount: POST /v2/<name>/blobs/uploads/?mount=<digest>&from=<repo>.
  * Blobs are content-addressed and stored globally by digest, so "mounting" a
  * layer that already exists just links it into the target repo (no re-upload,
- * no data copy) and returns 201. On any miss it falls back to a normal upload
+ * no data copy) and returns 201. With registry auth on, the blob may only come
+ * from the named `from` repository and only when the request may read it
+ * (see `resolveMountSource`). On any miss it falls back to a normal upload
  * session (202), which is spec-compliant.
  * @see https://github.com/opencontainers/distribution-spec/blob/main/spec.md#mounting-a-blob-from-another-repository
  */
@@ -1005,6 +996,7 @@ const handleMountBlob = async (
   name: string,
   mountDigest: string,
   fromRepo: string | undefined,
+  authHeader: string | null,
   set: { status?: number | string; headers: Record<string, string | number> },
 ) => {
   const { namespace, repo } = parseRepoName(name);
@@ -1019,36 +1011,15 @@ const handleMountBlob = async (
     return repoData.limitError.body;
   }
 
-  // Locate the source blob. Prefer the named `from` repo, then fall back to any
-  // repo holding it (global content-addressed dedup). When REGISTRY_REQUIRE_AUTH
-  // is enabled the write to `name` was already authorized; the digest itself is
-  // the capability (you must already possess the content to know it).
-  let source: typeof artifactTable.$inferSelect | undefined;
-  if (fromRepo) {
-    const { namespace: fromNs, repo: fromName } = parseRepoName(fromRepo);
-    const fromData = await getRepository(fromNs, fromName);
-    if (fromData) {
-      const [row] = await dbPool
-        .select()
-        .from(artifactTable)
-        .where(
-          and(
-            eq(artifactTable.repositoryId, fromData.repository.id),
-            eq(artifactTable.digest, mountDigest),
-          ),
-        )
-        .limit(1);
-      source = row;
-    }
-  }
-  if (!source) {
-    const [row] = await dbPool
-      .select()
-      .from(artifactTable)
-      .where(eq(artifactTable.digest, mountDigest))
-      .limit(1);
-    source = row;
-  }
+  // Locate the source blob. The write to `name` was already authorized; a
+  // digest is not a read capability (a digest leaks through manifests, build
+  // caches, and logs), so with auth on the source must be a repository this
+  // request may read, never any repository holding the digest
+  const source = await resolveMountSource(mountDigest, fromRepo, {
+    requireAuth: registryRequireAuth,
+    canRead: async (fromNs, fromName) =>
+      (await authorizeOci(fromNs, fromName, "read", authHeader)).ok,
+  });
 
   // Only a real stored blob can be mounted; otherwise start a normal upload.
   if (!source?.storagePath) {
@@ -1814,7 +1785,14 @@ const ociRouter = new Elysia({ prefix: "/v2" })
           const q = query as Record<string, string>;
           // Cross-repo mount (?mount=<digest>&from=<repo>) links an existing
           // blob without re-upload; otherwise start a normal upload session.
-          if (q.mount) return handleMountBlob(route.name, q.mount, q.from, set);
+          if (q.mount)
+            return handleMountBlob(
+              route.name,
+              q.mount,
+              q.from,
+              request.headers.get("authorization"),
+              set,
+            );
           return handleStartUpload(route.name, set);
         }
         break;
