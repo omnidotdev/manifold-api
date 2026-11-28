@@ -14,8 +14,11 @@ import { generateApiToken } from "lib/auth/token";
 import { dbPool } from "lib/db";
 import { apiTokenTable } from "lib/db/schema";
 
-/** `createdBy` of every scan token (pruned after expiry with the broker's) */
-export const SCAN_TOKEN_CREATOR = "system:scanner";
+/**
+ * `createdBy` of every scan token: a platform token
+ * (`lib/auth/platformTokens`), pruned after expiry with the broker's
+ */
+const SCAN_TOKEN_CREATOR = "system:scanner";
 
 /** Lifetime of a scan token: long enough for one Trivy pull */
 const SCAN_TOKEN_TTL_MS = 15 * 60 * 1000;
