@@ -23,7 +23,7 @@
  * does not allow multi-segment dynamic segments (names with slashes).
  */
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { Elysia } from "elysia";
 
 import {
@@ -1212,6 +1212,84 @@ const parseContentLength = (request: Request): number | undefined => {
   return Number.isNaN(n) || n < 0 ? undefined : n;
 };
 
+/**
+ * The storage path of a blob this registry already stores for `digest`, or
+ * undefined. Blob storage is global and keyed by digest, so an upload of a
+ * digest that is already stored must never write (or, on a mismatch, delete)
+ * that key: another repository's layer lives there.
+ */
+const storedBlobPath = async (
+  digest: string | undefined,
+): Promise<string | undefined> => {
+  if (!digest) return undefined;
+  const [row] = await dbPool
+    .select({ storagePath: artifactTable.storagePath })
+    .from(artifactTable)
+    .where(
+      and(
+        eq(artifactTable.digest, digest),
+        isNotNull(artifactTable.storagePath),
+      ),
+    )
+    .limit(1);
+  if (!row?.storagePath) return undefined;
+  return (await storage.exists(digest)) ? row.storagePath : undefined;
+};
+
+/** Read a stream to its end without keeping it (hashing it on the way) */
+const drain = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+  const reader = stream.getReader();
+  for (;;) {
+    const { done } = await reader.read();
+    if (done) return;
+  }
+};
+
+/**
+ * Store an upload's bytes under its digest, verified against `expectedDigest`.
+ *
+ * A digest the registry already stores is only verified, never written, so a
+ * push can neither replace another repository's layer with other bytes nor,
+ * declaring that digest and sending something else, get it deleted. A new
+ * digest is written under its key and removed again on a mismatch.
+ */
+const storeVerifiedBlob = async (
+  expectedDigest: string | undefined,
+  source: ReadableStream<Uint8Array>,
+  size: number | undefined,
+): Promise<
+  | { ok: true; digest: string; size: number; storagePath: string }
+  | { ok: false; computedDigest: string }
+> => {
+  const existing = await storedBlobPath(expectedDigest);
+  const { stream, result } = createHashingStream(source);
+  let storagePath: string;
+  if (existing) {
+    await drain(stream);
+    storagePath = existing;
+  } else {
+    storagePath = await storage.putStream(
+      expectedDigest ?? "pending",
+      stream,
+      size,
+    );
+  }
+  const { digest: computedDigest, size: computedSize } = await result;
+
+  if (expectedDigest && computedDigest !== expectedDigest) {
+    if (!existing) {
+      // Remove the mis-keyed object this upload just wrote
+      try {
+        await storage.delete(expectedDigest);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+    return { ok: false, computedDigest };
+  }
+  return { ok: true, digest: computedDigest, size: computedSize, storagePath };
+};
+
 const handleCompleteUpload = async (
   name: string,
   uuid: string,
@@ -1249,15 +1327,13 @@ const handleCompleteUpload = async (
   // leaves `request.body` an unread stream for octet-stream blob writes.
   if (session.offset === 0 && request.body) {
     // storage keys off the digest; the digest is only known after streaming, so
-    // stage under the client-declared digest and verify what we computed matches
-    const storageKey = expectedDigest ?? "pending";
-    const { stream, result } = createHashingStream(request.body);
-
-    let storagePath: string;
+    // store under the client-declared digest and verify what we computed
+    // matches (see storeVerifiedBlob: an already stored digest is never written)
+    let stored: Awaited<ReturnType<typeof storeVerifiedBlob>>;
     try {
-      storagePath = await storage.putStream(
-        storageKey,
-        stream,
+      stored = await storeVerifiedBlob(
+        expectedDigest,
+        request.body,
         parseContentLength(request),
       );
     } catch (err) {
@@ -1265,18 +1341,13 @@ const handleCompleteUpload = async (
       throw err;
     }
 
-    const { digest: computedDigest, size } = await result;
-
-    if (expectedDigest && computedDigest !== expectedDigest) {
-      // Remove the mis-keyed object staged under the declared digest
-      try {
-        await storage.delete(storageKey);
-      } catch {
-        // Best-effort cleanup
-      }
+    if (!stored.ok) {
       await cleanupSession(uuid);
       set.status = 400;
-      return ociErrors.digestInvalid(expectedDigest, computedDigest);
+      return ociErrors.digestInvalid(
+        expectedDigest ?? "",
+        stored.computedDigest,
+      );
     }
 
     return finalizeBlobUpload(
@@ -1285,9 +1356,9 @@ const handleCompleteUpload = async (
       namespace,
       repo,
       uuid,
-      computedDigest,
-      size,
-      storagePath,
+      stored.digest,
+      stored.size,
+      stored.storagePath,
       set,
     );
   }
@@ -1324,25 +1395,14 @@ const handleCompleteUpload = async (
   }
 
   // Stream the assembled file to storage, hashing inline (single pass, O(1)
-  // memory, no `tee()` fan-out that would buffer the whole blob)
-  const { stream: hashingStream, result } = createHashingStream(blobStream);
-  const storagePath = await storage.putStream(
-    expectedDigest ?? "pending",
-    hashingStream,
-    blobSize,
-  );
-  const { digest: computedDigest } = await result;
+  // memory, no `tee()` fan-out that would buffer the whole blob); an already
+  // stored digest is only verified, never written
+  const stored = await storeVerifiedBlob(expectedDigest, blobStream, blobSize);
 
-  if (expectedDigest && computedDigest !== expectedDigest) {
-    // Clean up the incorrectly-keyed blob from storage
-    try {
-      await storage.delete(expectedDigest);
-    } catch {
-      // Best-effort cleanup
-    }
+  if (!stored.ok) {
     await cleanupSession(uuid);
     set.status = 400;
-    return ociErrors.digestInvalid(expectedDigest, computedDigest);
+    return ociErrors.digestInvalid(expectedDigest ?? "", stored.computedDigest);
   }
 
   return finalizeBlobUpload(
@@ -1351,9 +1411,9 @@ const handleCompleteUpload = async (
     namespace,
     repo,
     uuid,
-    computedDigest,
+    stored.digest,
     blobSize,
-    storagePath,
+    stored.storagePath,
     set,
   );
 };
