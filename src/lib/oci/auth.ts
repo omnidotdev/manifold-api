@@ -132,6 +132,29 @@ export const authenticateOciToken = async (
   };
 };
 
+/** A repository as the catalog lists it */
+interface CatalogRepository {
+  id: string;
+  namespaceId: string;
+  isPublic: boolean;
+}
+
+/**
+ * Whether `/v2/_catalog` lists `repo` to a caller authenticated as `auth`
+ * (null when anonymous) while registry auth is on: every public repository,
+ * plus the caller's own. A token scoped to one repository owns that
+ * repository alone, so it never learns the names of the others in its
+ * namespace
+ */
+export const catalogLists = (
+  repo: CatalogRepository,
+  auth: Pick<OciTokenAuth, "namespaceId" | "repositoryId"> | null,
+): boolean =>
+  repo.isPublic ||
+  (auth !== null &&
+    repo.namespaceId === auth.namespaceId &&
+    (auth.repositoryId === null || auth.repositoryId === repo.id));
+
 type OciOperation = "read" | "write";
 
 type OciAuthDecision =

@@ -61,6 +61,7 @@ import {
 import {
   authenticateOciToken,
   authorizeOci,
+  catalogLists,
   isPublicRegistryHost,
   isPublicRegistryWrite,
   registryAuthChallenge,
@@ -91,6 +92,7 @@ import { scanningEnabled } from "lib/scan";
 import { storage } from "lib/storage";
 
 import type { StorageAllowance } from "lib/billing";
+import type { OciTokenAuth } from "lib/oci/auth";
 
 const FLAGS = {
   MAINTENANCE: "manifold-api-maintenance-mode",
@@ -1507,10 +1509,11 @@ const handleCompleteUpload = async (
 
 const handleCatalog = async (
   query: { n?: string; last?: string },
-  visibility?: { filter: boolean; namespaceId: string | null },
+  visibility?: { filter: boolean; auth: OciTokenAuth | null },
 ) => {
   const repos = await dbPool
     .select({
+      id: repositoryTable.id,
       namespace: namespaceTable.name,
       repo: repositoryTable.name,
       isPublic: repositoryTable.isPublic,
@@ -1524,14 +1527,10 @@ const handleCatalog = async (
     .orderBy(namespaceTable.name, repositoryTable.name);
 
   // When auth is enforced, never leak private repos of other tenants: return
-  // public repos plus (for an authenticated caller) their own namespace.
+  // public repos plus (for an authenticated caller) their own, which for a
+  // repository-scoped token is its one repository
   const visible = visibility?.filter
-    ? repos.filter(
-        (r) =>
-          r.isPublic ||
-          (visibility.namespaceId !== null &&
-            r.namespaceId === visibility.namespaceId),
-      )
+    ? repos.filter((r) => catalogLists(r, visibility.auth))
     : repos;
 
   let names = visible.map((r) =>
@@ -1886,7 +1885,7 @@ const ociRouter = new Elysia({ prefix: "/v2" })
             : null;
           return handleCatalog(query as Record<string, string>, {
             filter: registryRequireAuth,
-            namespaceId: catalogAuth?.namespaceId ?? null,
+            auth: catalogAuth,
           });
         }
         break;

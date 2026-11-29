@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  catalogLists,
   decideOciAccess,
   isPublicRegistryHost,
   isPublicRegistryWrite,
@@ -203,5 +204,32 @@ describe("decideOciAccess: repository-scoped read tokens", () => {
   test("never writes its own repository", () => {
     const d = decideOciAccess("write", { id: NS }, { id: REPO, isPublic: false }, shared);
     expect(d).toMatchObject({ ok: false, status: 403 });
+  });
+});
+
+describe("catalogLists: catalog visibility with auth on", () => {
+  const repo = (over: { id?: string; namespaceId?: string; isPublic?: boolean } = {}) => ({
+    id: REPO,
+    namespaceId: NS,
+    isPublic: false,
+    ...over,
+  });
+
+  test("public repositories are listed to everyone", () => {
+    expect(catalogLists(repo({ isPublic: true }), null)).toBe(true);
+  });
+
+  test("a private repository is listed only to its namespace's tokens", () => {
+    expect(catalogLists(repo(), null)).toBe(false);
+    expect(catalogLists(repo(), token({ namespaceId: OTHER_NS }))).toBe(false);
+    expect(catalogLists(repo(), token())).toBe(true);
+    expect(catalogLists(repo({ id: OTHER_REPO }), token())).toBe(true);
+  });
+
+  test("a repository-scoped token sees its own repository, never its siblings", () => {
+    const scoped = token({ scope: "read", repositoryId: REPO });
+    expect(catalogLists(repo(), scoped)).toBe(true);
+    expect(catalogLists(repo({ id: OTHER_REPO }), scoped)).toBe(false);
+    expect(catalogLists(repo({ id: OTHER_REPO, isPublic: true }), scoped)).toBe(true);
   });
 });
