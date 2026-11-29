@@ -65,6 +65,7 @@ import {
   honoredToken,
   isPublicRegistryHost,
   isPublicRegistryWrite,
+  markOciTokenUsed,
   registryAuthChallenge,
 } from "lib/oci/auth";
 import {
@@ -1899,6 +1900,7 @@ const ociRouter = new Elysia({ prefix: "/v2" })
                 viaPublicHost,
               )
             : null;
+          if (catalogAuth) markOciTokenUsed(catalogAuth);
           return handleCatalog(query as Record<string, string>, {
             filter: registryRequireAuth,
             auth: catalogAuth,

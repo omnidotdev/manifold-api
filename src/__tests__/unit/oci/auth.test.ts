@@ -74,6 +74,7 @@ const REPO = "33333333-3333-3333-3333-333333333333";
 const OTHER_REPO = "44444444-4444-4444-4444-444444444444";
 
 const token = (over: Partial<OciTokenAuth> = {}): OciTokenAuth => ({
+  id: "55555555-5555-5555-5555-555555555555",
   namespaceId: NS,
   repositoryId: null,
   scope: "write",

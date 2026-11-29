@@ -73,12 +73,28 @@ export const isPublicRegistryHost = (
 };
 
 export interface OciTokenAuth {
+  /** The token's row id */
+  id: string;
   namespaceId: string;
   repositoryId: string | null;
   scope: TokenScope;
   /** Minted by the platform for itself (`lib/auth/platformTokens`) */
   platform: boolean;
 }
+
+/**
+ * Record that `auth` was used: called only once it authorized a request, so
+ * `lastUsedAt` never moves for a token the registry refused (kubelet offers
+ * its most specific credential first and falls back to the next on a refusal,
+ * so a refused token would otherwise look in use)
+ */
+export const markOciTokenUsed = (auth: OciTokenAuth): void => {
+  void dbPool
+    .update(apiTokenTable)
+    .set({ lastUsedAt: new Date().toISOString() })
+    .where(eq(apiTokenTable.id, auth.id))
+    .catch(() => {});
+};
 
 /**
  * The token a request acts with: `auth`, except a platform-minted one that
@@ -118,7 +134,8 @@ const extractToken = (authHeader: string | null): string | null => {
 
 /**
  * Authenticate an OCI request's credentials to an active `mf_` token, or null.
- * Accepts Basic (docker) and Bearer.
+ * Accepts Basic (docker) and Bearer. Authenticating alone never marks the
+ * token used ({@link markOciTokenUsed})
  */
 export const authenticateOciToken = async (
   authHeader: string | null,
@@ -137,13 +154,8 @@ export const authenticateOciToken = async (
   if (!row) return null;
   if (row.expiresAt && new Date(row.expiresAt) < new Date()) return null;
 
-  void dbPool
-    .update(apiTokenTable)
-    .set({ lastUsedAt: new Date().toISOString() })
-    .where(eq(apiTokenTable.id, row.id))
-    .catch(() => {});
-
   return {
+    id: row.id,
     namespaceId: row.namespaceId,
     repositoryId: row.repositoryId,
     scope: row.scope as TokenScope,
@@ -288,10 +300,12 @@ export const authorizeOci = async (
     await authenticateOciToken(authHeader),
     viaPublicHost,
   );
-  return decideOciAccess(
+  const decision = decideOciAccess(
     operation,
     ns ? { id: ns.id } : undefined,
     repo ? { id: repo.id, isPublic: repo.isPublic } : undefined,
     auth,
   );
+  if (decision.ok && auth) markOciTokenUsed(auth);
+  return decision;
 };

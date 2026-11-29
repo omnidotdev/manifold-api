@@ -371,9 +371,27 @@ describe("registry token broker: shared repositories", () => {
     });
 
     const auth = `Bearer ${minted.plaintextToken}`;
+    const lastUsed = async () =>
+      (
+        await getDb()
+          .select({ lastUsedAt: apiTokenTable.lastUsedAt })
+          .from(apiTokenTable)
+          .where(eq(apiTokenTable.id, minted.token.id))
+      )[0]?.lastUsedAt ?? null;
+    // a refused use never marks the token used (kubelet would fall back to
+    // its next credential, so a refused token must not look in use)
+    expect(
+      (await authorizeOci("omni", "heartbeat-app", "read", auth)).ok,
+    ).toBe(false);
+    await Bun.sleep(50);
+    expect(await lastUsed()).toBeNull();
     expect(
       (await authorizeOci("omni", "heartbeat-api", "read", auth)).ok,
     ).toBe(true);
+    for (let i = 0; i < 20 && (await lastUsed()) === null; i++) {
+      await Bun.sleep(25);
+    }
+    expect(await lastUsed()).not.toBeNull();
     // a platform token copied out of the cluster reads nothing from outside it
     expect(
       (await authorizeOci("omni", "heartbeat-api", "read", auth, true)).ok,
