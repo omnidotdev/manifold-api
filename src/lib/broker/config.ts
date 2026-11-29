@@ -51,8 +51,10 @@ export interface RegistryTokenBroker {
   /** Longest push token lifetime it may ask for, in seconds */
   maxWriteTtlSeconds: number;
   /**
-   * Whether it may call through the public host (`PUBLIC_URL`). Off by
-   * default: a platform identity reaches the API over the private network
+   * Whether it may call the broker API through the public host
+   * (`PUBLIC_URL`). Off by default: a platform identity reaches the API over
+   * the private network. Its tokens are never honored over the public host
+   * either way (see `honoredToken` in lib/oci/auth)
    */
   allowPublicHost: boolean;
   /**
