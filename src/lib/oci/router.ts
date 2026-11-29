@@ -31,7 +31,9 @@ import {
   enforcePrivateRepoLimit,
   enforceStorageLimit,
   enforceUsageLimit,
+  getStorageAllowance,
   recordUsage,
+  storageLimitExceeded,
 } from "lib/billing";
 import {
   maintenanceAllowedNamespaces,
@@ -78,9 +80,17 @@ import {
   storageDeleteDelta,
   storagePushDelta,
 } from "lib/oci/storageMetering";
+import {
+  exceedsBudgetUpfront,
+  limitBodyStream,
+  repositoryStorageAllowance,
+  uploadBudget,
+} from "lib/oci/uploadQuota";
 import { events, flags } from "lib/providers";
 import { scanningEnabled } from "lib/scan";
 import { storage } from "lib/storage";
+
+import type { StorageAllowance } from "lib/billing";
 
 const FLAGS = {
   MAINTENANCE: "manifold-api-maintenance-mode",
@@ -1058,6 +1068,25 @@ const handleMountBlob = async (
   set.headers["Docker-Content-Digest"] = source.digest;
 };
 
+/**
+ * Abandon an upload that would exceed the org's storage quota: drop the session
+ * and its staged chunks, and answer 402 with the limit details
+ */
+const rejectOverQuota = async (
+  uuid: string,
+  allowance: StorageAllowance,
+  set: { status?: number | string; headers: Record<string, string | number> },
+) => {
+  await dbPool
+    .delete(uploadSessionTable)
+    .where(eq(uploadSessionTable.id, uuid));
+  await cleanupSession(uuid);
+
+  const overLimit = storageLimitExceeded(allowance);
+  set.status = overLimit.status;
+  return overLimit.body;
+};
+
 const handleStartUpload = async (
   name: string,
   set: { status?: number | string; headers: Record<string, string | number> },
@@ -1078,8 +1107,9 @@ const handleStartUpload = async (
 
   if (orgId) {
     // Gate on the org's current stored bytes: the blob size is not known until
-    // the upload completes, so this blocks starting a new upload once the org is
-    // already at its storage cap (the completed blob is metered post-write)
+    // the body streams, so this blocks starting a new upload once the org is
+    // already at its storage cap. The chunk and completion handlers then bound
+    // the actual bytes against the remaining quota as they arrive
     const overLimit = await enforceStorageLimit(orgId, 0);
     if (overLimit) {
       set.status = overLimit.status;
@@ -1121,6 +1151,14 @@ const handleUploadChunk = async (
     return ociErrors.blobUnknown(uuid);
   }
 
+  // Bound the chunk by the org's remaining storage quota: refuse a declared
+  // length that cannot fit, and stop reading once the running count passes it
+  const allowance = await repositoryStorageAllowance(session.repositoryId);
+  const budget = uploadBudget(allowance, session.offset);
+  if (allowance && exceedsBudgetUpfront(budget, parseContentLength(request))) {
+    return rejectOverQuota(uuid, allowance, set);
+  }
+
   // Stream the incoming chunk straight to the on-disk session file instead of
   // buffering it in RAM. The parser hook on the router leaves `request.body` an
   // unread stream for octet-stream blob-upload writes, so a multi-GB chunk is
@@ -1128,6 +1166,10 @@ const handleUploadChunk = async (
   let chunkSize = 0;
   if (request.body) {
     for await (const chunk of request.body) {
+      if (allowance && chunkSize + chunk.byteLength > budget) {
+        // Leaving the loop cancels the rest of the body
+        return rejectOverQuota(uuid, allowance, set);
+      }
       await appendChunk(uuid, chunk);
       chunkSize += chunk.byteLength;
     }
@@ -1320,23 +1362,51 @@ const handleCompleteUpload = async (
     return ociErrors.blobUnknown(uuid);
   }
 
+  const orgId = repoData.namespace.organizationId;
+  const allowance = orgId ? await getStorageAllowance(orgId) : null;
+
   // Monolithic push (buildkit cache blob, oras, docker with a single PUT): the
   // whole blob arrives in this PUT body with no prior PATCH chunks. Stream it
   // straight to storage, hashing inline, so a multi-GB body is never buffered in
   // RAM (the OOM this fix targets) nor staged to disk. The router's parser hook
   // leaves `request.body` an unread stream for octet-stream blob writes.
   if (session.offset === 0 && request.body) {
+    // Bound the body by the org's remaining storage quota (declared length
+    // first, then a running byte count while it streams)
+    const budget = uploadBudget(allowance, 0);
+    if (
+      allowance &&
+      exceedsBudgetUpfront(budget, parseContentLength(request))
+    ) {
+      return rejectOverQuota(uuid, allowance, set);
+    }
+    const quota = limitBodyStream(request.body, budget);
+
     // storage keys off the digest; the digest is only known after streaming, so
     // store under the client-declared digest and verify what we computed
-    // matches (see storeVerifiedBlob: an already stored digest is never written)
+    // matches (see storeVerifiedBlob: an already stored digest is never
+    // written). The quota stream sits in front of the hashing, so a body that
+    // passes the budget errors before its excess is hashed or stored
+    const storageKey = expectedDigest ?? "pending";
     let stored: Awaited<ReturnType<typeof storeVerifiedBlob>>;
     try {
       stored = await storeVerifiedBlob(
         expectedDigest,
-        request.body,
+        quota.stream,
         parseContentLength(request),
       );
     } catch (err) {
+      if (allowance && quota.exceeded()) {
+        // Drop any partial object this upload wrote. An already stored digest
+        // was only drained, never written, and its artifact rows keep
+        // deleteBlobIfUnreferenced from touching it
+        try {
+          await deleteBlobIfUnreferenced(storageKey);
+        } catch {
+          // Best-effort cleanup
+        }
+        return rejectOverQuota(uuid, allowance, set);
+      }
       await cleanupSession(uuid);
       throw err;
     }
@@ -1367,8 +1437,19 @@ const handleCompleteUpload = async (
   // a trailing chunk, which we append (streaming) to the session file before
   // assembling. `session.offset` was tracked as chunks were appended
   if (request.body) {
+    // The trailing chunk is bounded by the quota like any other chunk. Only a
+    // declared length is refused upfront: an empty finalize must still succeed
+    // when the earlier chunks exactly filled the quota
+    const budget = uploadBudget(allowance, session.offset);
+    const declared = parseContentLength(request);
+    if (allowance && declared !== undefined && declared > budget) {
+      return rejectOverQuota(uuid, allowance, set);
+    }
     let trailing = 0;
     for await (const chunk of request.body) {
+      if (allowance && trailing + chunk.byteLength > budget) {
+        return rejectOverQuota(uuid, allowance, set);
+      }
       await appendChunk(uuid, chunk);
       trailing += chunk.byteLength;
     }
@@ -1381,6 +1462,12 @@ const handleCompleteUpload = async (
   }
 
   const { stream: blobStream, size: blobSize } = assembleBlobStream(uuid);
+
+  // Final guard on the assembled blob (covers chunks accepted before a
+  // concurrent upload consumed the remaining quota)
+  if (allowance && blobSize > allowance.remaining) {
+    return rejectOverQuota(uuid, allowance, set);
+  }
 
   if (blobSize === 0) {
     set.status = 400;

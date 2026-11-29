@@ -4,8 +4,11 @@ import {
   enforceApiTokenLimit,
   enforceStorageLimit,
   enforceWebhookLimit,
+  getStorageAllowance,
   isBillingExempt,
 } from "./enforce";
+
+import type { EntitlementsResponse } from "@omnidotdev/providers";
 
 const PLATFORM_ORG = "33880602-cf32-4d8d-8db3-a4a9994c5d45";
 
@@ -37,5 +40,94 @@ describe("plan-limit enforcement for an exempt organization", () => {
       await enforceWebhookLimit(PLATFORM_ORG, { db, resolve, exempt }),
     ).toBeNull();
     expect(resolve).not.toHaveBeenCalled();
+  });
+});
+
+describe("storage allowance", () => {
+  /** Fake drizzle chain whose stored-bytes sum resolves to `stored` */
+  const dbStoring = (stored: number) => {
+    const chain = {
+      from: () => chain,
+      innerJoin: () => chain,
+      where: () => chain,
+      as: () => ({ size: "size" }),
+    };
+    return {
+      selectDistinct: () => chain,
+      select: () => ({ from: async () => [{ total: String(stored) }] }),
+      // biome-ignore lint/suspicious/noExplicitAny: minimal drizzle fake
+    } as any;
+  };
+
+  const free = async () =>
+    ({
+      entitlements: [{ featureKey: "tier", value: "free" }],
+    }) as unknown as EntitlementsResponse;
+
+  const FREE_STORAGE = 2_147_483_648;
+
+  it("reports the remaining bytes under the tier cap", async () => {
+    const allowance = await getStorageAllowance("org-1", {
+      db: dbStoring(FREE_STORAGE - 100),
+      resolve: free,
+      exempt: [],
+    });
+
+    expect(allowance).toEqual({
+      limit: FREE_STORAGE,
+      current: FREE_STORAGE - 100,
+      remaining: 100,
+      tier: "free",
+    });
+  });
+
+  it("is null for exempt orgs and self-hosted deployments", async () => {
+    expect(
+      await getStorageAllowance(PLATFORM_ORG, {
+        db: dbStoring(0),
+        resolve: free,
+        exempt: [PLATFORM_ORG],
+      }),
+    ).toBeNull();
+    expect(
+      await getStorageAllowance("org-1", {
+        db: dbStoring(0),
+        resolve: async () => null,
+        exempt: [],
+      }),
+    ).toBeNull();
+  });
+
+  it("refuses an incoming push that does not fit, using its real size", async () => {
+    const deps = {
+      db: dbStoring(FREE_STORAGE - 100),
+      resolve: free,
+      exempt: [],
+    };
+
+    expect(await enforceStorageLimit("org-1", 100, deps)).toBeNull();
+    expect((await enforceStorageLimit("org-1", 101, deps))?.status).toBe(402);
+  });
+
+  it("refuses even an unknown-size upload once the org is at its cap", async () => {
+    const deps = { db: dbStoring(FREE_STORAGE), resolve: free, exempt: [] };
+
+    expect((await enforceStorageLimit("org-1", 0, deps))?.status).toBe(402);
+  });
+
+  it("never treats a missing billing account as unlimited storage", async () => {
+    // A resolver result standing for not_found (free tier, no explicit values)
+    const notFound = async () =>
+      ({ entitlements: [] }) as unknown as EntitlementsResponse;
+
+    expect(
+      (
+        await enforceStorageLimit("org-1", FREE_STORAGE + 1, {
+          db: dbStoring(0),
+          resolve: notFound,
+          exempt: [],
+        })
+      )?.status,
+    ).toBe(402);
   });
 });

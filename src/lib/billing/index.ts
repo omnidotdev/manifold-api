@@ -4,6 +4,8 @@ export {
   enforceStorageLimit,
   enforceUsageLimit,
   enforceWebhookLimit,
+  getStorageAllowance,
+  storageLimitExceeded,
 } from "./enforce";
 export { featureUnavailable, limitExceeded } from "./errors";
 export {
@@ -14,3 +16,5 @@ export {
   resolveEntitlements,
 } from "./resolve";
 export { checkUsage, getUsageSummary, recordUsage } from "./usageClient";
+
+export type { StorageAllowance } from "./enforce";

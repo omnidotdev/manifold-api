@@ -23,6 +23,7 @@ import {
   isDevEnv,
   isProdEnv,
   maintenanceAllowedNamespaces,
+  maxRequestBodyBytes,
   oidcTrustedPublishers,
   protectRoutes,
 } from "lib/config/env.config";
@@ -121,13 +122,14 @@ const federationSyncTimer =
  */
 const app = new Elysia({
   serve: {
-    // Ceiling for OCI blob uploads (container image layers, buildkit cache
-    // blobs). Blob-upload writes are streamed straight to storage (see the
-    // parser hook in lib/oci/router.ts), never buffered into RAM, so this cap is
-    // only a safety ceiling on total upload size, not a memory budget. Bun
-    // enforces it incrementally as the body streams, so a multi-GB layer above
-    // the old 2 GiB limit uploads without OOMing the process.
-    maxRequestBodySize: 32 * 1024 * 1024 * 1024,
+    // Global ceiling on any request body (default 10 GiB, `MAX_REQUEST_BODY_BYTES`).
+    // Blob-upload writes are streamed straight to storage (see the parser hook
+    // in lib/oci/router.ts), never buffered into RAM, and are additionally
+    // bounded by the org's remaining storage quota as they stream, so this is
+    // a safety ceiling on a single body, not a memory budget or a plan limit.
+    // Bun enforces it incrementally as the body streams, so a multi-GB layer
+    // uploads without OOMing the process
+    maxRequestBodySize: maxRequestBodyBytes,
     ...(isDevEnv && {
       // https://elysiajs.com/patterns/configuration#serve-tls
       // https://bun.sh/guides/http/tls

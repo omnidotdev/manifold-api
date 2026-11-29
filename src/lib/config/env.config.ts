@@ -46,6 +46,8 @@ export const {
    * platform org that owns the fleet's own images). Usage is still metered
    */
   BILLING_EXEMPT_ORGANIZATION_IDS = "",
+  /** Largest request body accepted, in bytes (default 10 GiB) */
+  MAX_REQUEST_BODY_BYTES,
   /** Feature flags */
   FLAGS_API_HOST,
   FLAGS_CLIENT_KEY,
@@ -170,6 +172,18 @@ function parseTrustedPublishers(raw: string): TrustedPublisherSeed[] {
   }
 }
 
+/** Default request body ceiling (10 GiB), well above any realistic layer */
+const DEFAULT_MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024 * 1024;
+
+/**
+ * Parse `MAX_REQUEST_BODY_BYTES` into a positive byte count, falling back to
+ * the default when unset or invalid
+ */
+export const parseMaxRequestBodyBytes = (raw: string | undefined): number => {
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : DEFAULT_MAX_REQUEST_BODY_BYTES;
+};
+
 export const oidcTrustedPublishers = parseTrustedPublishers(
   OIDC_TRUSTED_PUBLISHERS,
 );
@@ -195,7 +209,8 @@ export const isDevEnv = NODE_ENV === "development",
     .filter(Boolean),
   billingExemptOrganizationIds = BILLING_EXEMPT_ORGANIZATION_IDS.split(",")
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter(Boolean),
+  maxRequestBodyBytes = parseMaxRequestBodyBytes(MAX_REQUEST_BODY_BYTES);
 
 /**
  * Hostname of the public API URL (e.g. "api.manifold.omni.dev"), or null when
