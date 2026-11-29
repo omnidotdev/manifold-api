@@ -40,7 +40,58 @@ describe("parseRegistryTokenBrokers", () => {
       maxReadTtlSeconds: DEFAULT_MAX_READ_TTL_SECONDS,
       maxWriteTtlSeconds: DEFAULT_MAX_WRITE_TTL_SECONDS,
       allowPublicHost: false,
+      sharedRepositories: [],
     });
+  });
+
+  test("keeps shared repositories as sorted, unique paths", () => {
+    const [parsed] = parseRegistryTokenBrokers(
+      JSON.stringify([
+        entry({
+          sharedRepositories: [
+            "omni/heartbeat-app",
+            "omni/fractal-transcoder",
+            "omni/heartbeat-app",
+            "omni/tools/heartbeat",
+          ],
+        }),
+      ]),
+    );
+    expect(parsed?.sharedRepositories).toEqual([
+      "omni/fractal-transcoder",
+      "omni/heartbeat-app",
+      "omni/tools/heartbeat",
+    ]);
+  });
+
+  test("a malformed shared repository is dropped alone, never the entry", () => {
+    const [parsed] = parseRegistryTokenBrokers(
+      JSON.stringify([
+        entry({
+          sharedRepositories: [
+            42,
+            "omni",
+            "omni/",
+            "/heartbeat-api",
+            "Omni/heartbeat-api",
+            "omni/Heartbeat-api",
+            "omni/heartbeat-api:latest",
+            "omni/../fractal-core/website",
+            // a namespace under the broker's own prefix belongs to a tenant
+            "fractal-core/website",
+            "omni/heartbeat-api",
+          ],
+        }),
+      ]),
+    );
+    expect(parsed?.subject).toBe(broker.subject);
+    expect(parsed?.sharedRepositories).toEqual(["omni/heartbeat-api"]);
+
+    // a value that is not a list shares nothing, and the entry still works
+    const [notAList] = parseRegistryTokenBrokers(
+      JSON.stringify([entry({ sharedRepositories: "omni/heartbeat-api" })]),
+    );
+    expect(notAList?.sharedRepositories).toEqual([]);
   });
 
   test("drops malformed entries and keeps the valid ones", () => {
@@ -77,6 +128,7 @@ describe("planBrokeredToken", () => {
       namespace: "fractal-core",
       scope: "read",
       repository: null,
+      shared: false,
       ttlSeconds: DEFAULT_READ_TTL_SECONDS,
       name: "broker:read:fractal-core",
     });
@@ -93,9 +145,57 @@ describe("planBrokeredToken", () => {
       namespace: "fractal-matterforge",
       scope: "write",
       repository: "website",
+      shared: false,
       ttlSeconds: DEFAULT_WRITE_TTL_SECONDS,
       name: "broker:write:fractal-matterforge/website",
     });
+  });
+
+  const sharing: RegistryTokenBroker = {
+    ...broker,
+    sharedRepositories: ["omni/fractal-transcoder", "omni/heartbeat-api"],
+  };
+
+  test("a shared repository gets a read token for exactly that repository", () => {
+    expect(
+      planBrokeredToken(sharing, {
+        namespace: "omni",
+        scope: "read",
+        repository: "heartbeat-api",
+        ttlSeconds: 1000 * 24 * 60 * 60,
+      }),
+    ).toEqual({
+      namespace: "omni",
+      scope: "read",
+      repository: "heartbeat-api",
+      shared: true,
+      ttlSeconds: DEFAULT_MAX_READ_TTL_SECONDS,
+      name: "broker:shared:omni/heartbeat-api",
+    });
+  });
+
+  test("a shared repository is never written, and nothing else outside the prefix is reached", () => {
+    for (const request of [
+      { namespace: "omni", scope: "write", repository: "heartbeat-api" },
+      { namespace: "omni", scope: "admin", repository: "heartbeat-api" },
+      // the whole namespace, another repository in it, or a nested path
+      { namespace: "omni", scope: "read" },
+      { namespace: "omni", scope: "read", repository: "heartbeat-app" },
+      { namespace: "omni", scope: "read", repository: "heartbeat-api/x" },
+      { namespace: "omni", scope: "read", repository: "Heartbeat-api" },
+      { namespace: "omnidotdev", scope: "read", repository: "heartbeat-api" },
+    ]) {
+      const plan = planBrokeredToken(sharing, request);
+      expect(plan).toMatchObject({ status: 403 });
+    }
+    // without the list, nothing outside the prefix is shared
+    expect(
+      planBrokeredToken(broker, {
+        namespace: "omni",
+        scope: "read",
+        repository: "heartbeat-api",
+      }),
+    ).toEqual({ status: 403, error: "Repository is not shared with this broker" });
   });
 
   test("never reaches a namespace outside the prefix", () => {

@@ -3,10 +3,14 @@
  *
  * A broker is a platform identity (an OIDC subject, such as the Fractal
  * operator's Kubernetes service account) that may provision namespaces under
- * one name prefix and mint short-lived tokens scoped to them. Entries come
- * from the `REGISTRY_TOKEN_BROKERS` env (set by Pulumi), so the trust is
- * GitOps-managed and reviewable, never a row someone inserted by hand.
+ * one name prefix and mint short-lived tokens scoped to them, plus read
+ * tokens for exactly one of the platform repositories it lists as shared.
+ * Entries come from the `REGISTRY_TOKEN_BROKERS` env (set by Pulumi), so the
+ * trust is GitOps-managed and reviewable, never a row someone inserted by
+ * hand.
  */
+
+import { parseRepositoryPath } from "./names";
 
 /** Shortest lifetime a brokered token may have, in seconds */
 export const MIN_TTL_SECONDS = 300;
@@ -47,10 +51,21 @@ export interface RegistryTokenBroker {
   /** Longest push token lifetime it may ask for, in seconds */
   maxWriteTtlSeconds: number;
   /**
-   * Whether it may call through the public host (`PUBLIC_URL`). Off by
-   * default: a platform identity reaches the API over the private network
+   * Whether it may call the broker API through the public host
+   * (`PUBLIC_URL`). Off by default: a platform identity reaches the API over
+   * the private network. Its tokens are never honored over the public host
+   * either way (see `honoredToken` in lib/oci/auth)
    */
   allowPublicHost: boolean;
+  /**
+   * Platform repositories outside its prefix it may mint read tokens for, as
+   * `<namespace>/<repository>` paths (e.g. `omni/heartbeat-api`), sorted.
+   * Each such token reads exactly one of them: never a write, never another
+   * repository, and never one in a namespace another organization owns. For
+   * private platform images its workloads run in the namespaces it
+   * provisions, without making them public
+   */
+  sharedRepositories: readonly string[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,6 +75,39 @@ const NAMESPACE_PREFIX = /^[a-z0-9][a-z0-9-]*-$/;
 
 const nonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
+
+/**
+ * Parse entry `index`'s `sharedRepositories`: `<namespace>/<repository>`
+ * paths, none of them in a namespace under the broker's own prefix (those are
+ * tenants' namespaces, never shared). A path that is not well-formed is
+ * dropped with a warning, and a value that is not a list shares nothing: only
+ * ever less is shared, and the broker's pull and push tokens keep working
+ */
+const parseSharedRepositories = (
+  value: unknown,
+  namespacePrefix: string,
+  index: number,
+): string[] => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    console.warn(
+      `REGISTRY_TOKEN_BROKERS entry ${index} sharedRepositories is not a list, nothing shared`,
+    );
+    return [];
+  }
+  const paths = new Set<string>();
+  value.forEach((item, position) => {
+    const path = typeof item === "string" ? parseRepositoryPath(item) : null;
+    if (!path || path.namespace.startsWith(namespacePrefix)) {
+      console.warn(
+        `REGISTRY_TOKEN_BROKERS entry ${index} sharedRepositories item ${position} is invalid, ignored`,
+      );
+      return;
+    }
+    paths.add(`${path.namespace}/${path.repository}`);
+  });
+  return [...paths].sort();
+};
 
 const positiveSeconds = (value: unknown, fallback: number): number | null => {
   if (value === undefined) return fallback;
@@ -71,10 +119,13 @@ const positiveSeconds = (value: unknown, fallback: number): number | null => {
 };
 
 /**
- * Validate one configured entry. Returns null for an entry that is not
+ * Validate configured entry `index`. Returns null for an entry that is not
  * well-formed, so one bad entry never widens or breaks the others
  */
-const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
+const parseEntry = (
+  raw: unknown,
+  index: number,
+): RegistryTokenBroker | null => {
   if (!raw || typeof raw !== "object") return null;
   const entry = raw as Record<string, unknown>;
 
@@ -115,6 +166,12 @@ const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
   );
   if (maxReadTtlSeconds === null || maxWriteTtlSeconds === null) return null;
 
+  const sharedRepositories = parseSharedRepositories(
+    entry.sharedRepositories,
+    entry.namespacePrefix,
+    index,
+  );
+
   return {
     issuer: entry.issuer,
     audience: entry.audience,
@@ -126,6 +183,7 @@ const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
     maxReadTtlSeconds,
     maxWriteTtlSeconds,
     allowPublicHost: (entry.allowPublicHost as boolean | undefined) ?? false,
+    sharedRepositories,
   };
 };
 
@@ -151,7 +209,7 @@ export const parseRegistryTokenBrokers = (
 
   const brokers: RegistryTokenBroker[] = [];
   parsed.forEach((raw, index) => {
-    const broker = parseEntry(raw);
+    const broker = parseEntry(raw, index);
     if (broker) {
       brokers.push(broker);
     } else {

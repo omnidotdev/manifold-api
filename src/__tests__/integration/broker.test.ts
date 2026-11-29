@@ -6,7 +6,7 @@ import { parseRegistryTokenBrokers } from "lib/broker/config";
 import { AUTH_BASE_URL } from "lib/config/env.config";
 import { apiTokenTable, namespaceTable, repositoryTable } from "lib/db/schema";
 import { authorizeOci } from "lib/oci/auth";
-import { namespaceFactory } from "test/factories";
+import { namespaceFactory, repositoryFactory } from "test/factories";
 import { generateTestToken } from "test/setup/mswServer";
 
 const connUrl = new URL(globalThis.__TEST_CONTAINER_CONNECTION_STRING__);
@@ -114,6 +114,10 @@ describe("registry token broker", () => {
     expect((await authorizeOci("fractal-core", "website", "read", auth)).ok).toBe(
       true,
     );
+    // not over the public host: platform tokens are only used in-cluster
+    expect(
+      (await authorizeOci("fractal-core", "website", "read", auth, true)).ok,
+    ).toBe(false);
     expect(
       (await authorizeOci("fractal-core", "website", "write", auth)).ok,
     ).toBe(false);
@@ -272,5 +276,174 @@ describe("registry token broker", () => {
       .from(apiTokenTable)
       .where(eq(apiTokenTable.id, userToken.id));
     expect(stillActive?.isActive).toBe(true);
+  });
+});
+
+describe("registry token broker: shared repositories", () => {
+  const sharing = createBrokerApi({
+    brokers: brokers.map((b) => ({
+      ...b,
+      sharedRepositories: [
+        "elsewhere/heartbeat-api",
+        "omni/heartbeat-api",
+        "omni/not-pushed-yet",
+      ],
+    })),
+    db: getDb(),
+    publicHost: PUBLIC_HOST,
+  });
+
+  /** The platform's `omni` namespace with two private images, and another org's */
+  const seed = async () => {
+    const db = getDb();
+    const omni = await namespaceFactory.create(db, {
+      name: "omni",
+      organizationId: PLATFORM_ORG,
+    });
+    const shared = await repositoryFactory.create(db, {
+      namespaceId: omni.id,
+      name: "heartbeat-api",
+      artifactType: "container",
+      isPublic: false,
+    });
+    await repositoryFactory.create(db, {
+      namespaceId: omni.id,
+      name: "heartbeat-app",
+      artifactType: "container",
+      isPublic: false,
+    });
+    const elsewhere = await namespaceFactory.create(db, {
+      name: "elsewhere",
+      organizationId: OTHER_ORG,
+    });
+    await repositoryFactory.create(db, {
+      namespaceId: elsewhere.id,
+      name: "heartbeat-api",
+      artifactType: "container",
+      isPublic: false,
+    });
+    return { omni, shared };
+  };
+
+  const counts = async () => ({
+    namespaces: (await getDb().select().from(namespaceTable)).length,
+    repositories: (await getDb().select().from(repositoryTable)).length,
+  });
+
+  beforeEach(async () => {
+    await getDb().execute(
+      sql`TRUNCATE TABLE api_token, artifact, tag, repository, namespace CASCADE`,
+    );
+  });
+
+  test("a read token reads exactly the shared repository and provisions nothing", async () => {
+    const { omni, shared } = await seed();
+    const before = await counts();
+
+    const response = await call("POST", "/tokens", {
+      body: {
+        namespace: "omni",
+        scope: "read",
+        repository: "heartbeat-api",
+        name: "fractal:shared:fractal-prj-x",
+      },
+      api: sharing,
+    });
+    expect(response.status).toBe(200);
+    const minted = (await response.json()) as Minted;
+    expect(minted.token).toMatchObject({
+      namespace: "omni",
+      repository: "heartbeat-api",
+      scope: "read",
+    });
+    expect(await counts()).toEqual(before);
+
+    const [row] = await getDb()
+      .select()
+      .from(apiTokenTable)
+      .where(eq(apiTokenTable.id, minted.token.id));
+    expect(row).toMatchObject({
+      namespaceId: omni.id,
+      repositoryId: shared.id,
+      scope: "read",
+      createdBy: `broker:${SUBJECT}`,
+      name: "fractal:shared:fractal-prj-x",
+    });
+
+    const auth = `Bearer ${minted.plaintextToken}`;
+    const lastUsed = async () =>
+      (
+        await getDb()
+          .select({ lastUsedAt: apiTokenTable.lastUsedAt })
+          .from(apiTokenTable)
+          .where(eq(apiTokenTable.id, minted.token.id))
+      )[0]?.lastUsedAt ?? null;
+    // a refused use never marks the token used (kubelet would fall back to
+    // its next credential, so a refused token must not look in use)
+    expect(
+      (await authorizeOci("omni", "heartbeat-app", "read", auth)).ok,
+    ).toBe(false);
+    await Bun.sleep(50);
+    expect(await lastUsed()).toBeNull();
+    expect(
+      (await authorizeOci("omni", "heartbeat-api", "read", auth)).ok,
+    ).toBe(true);
+    for (let i = 0; i < 20 && (await lastUsed()) === null; i++) {
+      await Bun.sleep(25);
+    }
+    expect(await lastUsed()).not.toBeNull();
+    // a platform token copied out of the cluster reads nothing from outside it
+    expect(
+      (await authorizeOci("omni", "heartbeat-api", "read", auth, true)).ok,
+    ).toBe(false);
+    expect(
+      (await authorizeOci("omni", "heartbeat-api", "write", auth)).ok,
+    ).toBe(false);
+    // its sibling in the same namespace, and other namespaces, stay out of reach
+    expect(
+      (await authorizeOci("omni", "heartbeat-app", "read", auth)).ok,
+    ).toBe(false);
+    expect(
+      (await authorizeOci("elsewhere", "heartbeat-api", "read", auth)).ok,
+    ).toBe(false);
+  });
+
+  test("a listed repository that does not exist is never created", async () => {
+    await seed();
+    const before = await counts();
+    const response = await call("POST", "/tokens", {
+      body: { namespace: "omni", scope: "read", repository: "not-pushed-yet" },
+      api: sharing,
+    });
+    expect(response.status).toBe(404);
+    expect(await counts()).toEqual(before);
+    expect(await getDb().select().from(apiTokenTable)).toHaveLength(0);
+  });
+
+  test("a listed repository another organization owns is refused", async () => {
+    await seed();
+    const response = await call("POST", "/tokens", {
+      body: {
+        namespace: "elsewhere",
+        scope: "read",
+        repository: "heartbeat-api",
+      },
+      api: sharing,
+    });
+    expect(response.status).toBe(409);
+    expect(await getDb().select().from(apiTokenTable)).toHaveLength(0);
+  });
+
+  test("an unlisted repository, a write, or the whole namespace is refused", async () => {
+    await seed();
+    for (const body of [
+      { namespace: "omni", scope: "read", repository: "heartbeat-app" },
+      { namespace: "omni", scope: "write", repository: "heartbeat-api" },
+      { namespace: "omni", scope: "read" },
+    ]) {
+      const response = await call("POST", "/tokens", { body, api: sharing });
+      expect(response.status).toBe(403);
+    }
+    expect(await getDb().select().from(apiTokenTable)).toHaveLength(0);
   });
 });

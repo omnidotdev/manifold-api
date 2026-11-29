@@ -1,6 +1,7 @@
 /**
  * @file The registry token broker's database side: provision the namespace,
- * the repository a push token writes, and the token itself.
+ * the repository a push token writes, and the token itself. A shared
+ * repository is looked up, never provisioned.
  */
 
 import { and, eq } from "drizzle-orm";
@@ -104,6 +105,106 @@ const ensureRepository = async (
 };
 
 /**
+ * The shared repository `repository` in namespace `namespace`, with the
+ * organization owning that namespace (null for none), or undefined when it
+ * does not exist
+ */
+const findSharedRepository = async (
+  db: Db,
+  namespace: string,
+  repository: string,
+) =>
+  (
+    await db
+      .select({
+        namespaceId: namespaceTable.id,
+        organizationId: namespaceTable.organizationId,
+        repositoryId: repositoryTable.id,
+      })
+      .from(repositoryTable)
+      .innerJoin(
+        namespaceTable,
+        eq(repositoryTable.namespaceId, namespaceTable.id),
+      )
+      .where(
+        and(
+          eq(namespaceTable.name, namespace),
+          eq(repositoryTable.name, repository),
+        ),
+      )
+      .limit(1)
+  )[0];
+
+type Target =
+  | { ok: true; namespaceId: string; repositoryId: string | null }
+  | { ok: false; status: number; error: string; body?: unknown };
+
+/**
+ * The namespace and repository a plan's token is scoped to. A shared
+ * repository must exist in a namespace of the broker's organization; anything
+ * else is provisioned for the broker's organization on first use
+ */
+const resolveTarget = async (
+  db: Db,
+  broker: RegistryTokenBroker,
+  plan: BrokerTokenPlan,
+): Promise<Target> => {
+  if (plan.shared && plan.repository !== null) {
+    const shared = await findSharedRepository(
+      db,
+      plan.namespace,
+      plan.repository,
+    );
+    if (!shared) {
+      return { ok: false, status: 404, error: "Shared repository not found" };
+    }
+    if (shared.organizationId !== broker.organizationId) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Shared repository is not managed by this broker",
+      };
+    }
+    return {
+      ok: true,
+      namespaceId: shared.namespaceId,
+      repositoryId: shared.repositoryId,
+    };
+  }
+
+  const namespace = await ensureNamespace(db, broker, plan.namespace);
+  if (!namespace) {
+    return {
+      ok: false,
+      status: 409,
+      error: "Namespace exists and is not managed by this broker",
+    };
+  }
+  if (plan.repository === null) {
+    return { ok: true, namespaceId: namespace.id, repositoryId: null };
+  }
+
+  const repository = await ensureRepository(
+    db,
+    namespace.id,
+    broker.organizationId,
+    plan.repository,
+  );
+  if (!repository) {
+    return { ok: false, status: 500, error: "Could not create repository" };
+  }
+  if ("limitError" in repository) {
+    return {
+      ok: false,
+      status: repository.limitError.status,
+      error: "Private repository limit reached",
+      body: repository.limitError.body,
+    };
+  }
+  return { ok: true, namespaceId: namespace.id, repositoryId: repository.id };
+};
+
+/**
  * Carry out a validated plan: provision what it needs and mint the token.
  *
  * Every token is stamped `createdBy: broker:<subject>`, expires, and is logged
@@ -114,36 +215,8 @@ export const mintBrokeredToken = async (
   broker: RegistryTokenBroker,
   plan: BrokerTokenPlan,
 ): Promise<MintResult> => {
-  const namespace = await ensureNamespace(db, broker, plan.namespace);
-  if (!namespace) {
-    return {
-      ok: false,
-      status: 409,
-      error: "Namespace exists and is not managed by this broker",
-    };
-  }
-
-  let repositoryId: string | null = null;
-  if (plan.repository !== null) {
-    const repository = await ensureRepository(
-      db,
-      namespace.id,
-      broker.organizationId,
-      plan.repository,
-    );
-    if (!repository) {
-      return { ok: false, status: 500, error: "Could not create repository" };
-    }
-    if ("limitError" in repository) {
-      return {
-        ok: false,
-        status: repository.limitError.status,
-        error: "Private repository limit reached",
-        body: repository.limitError.body,
-      };
-    }
-    repositoryId = repository.id;
-  }
+  const target = await resolveTarget(db, broker, plan);
+  if (!target.ok) return target;
 
   const generated = generateApiToken();
   const expiresAt = new Date(Date.now() + plan.ttlSeconds * 1000).toISOString();
@@ -154,8 +227,8 @@ export const mintBrokeredToken = async (
       name: plan.name,
       tokenHash: generated.hash,
       tokenPrefix: generated.prefix,
-      namespaceId: namespace.id,
-      repositoryId,
+      namespaceId: target.namespaceId,
+      repositoryId: target.repositoryId,
       scope: plan.scope,
       createdBy: brokerCreator(broker),
       description: "Minted by the registry token broker",
@@ -179,6 +252,7 @@ export const mintBrokeredToken = async (
       details: {
         namespace: plan.namespace,
         repository: plan.repository,
+        shared: plan.shared,
         scope: plan.scope,
         expiresAt,
         name: plan.name,

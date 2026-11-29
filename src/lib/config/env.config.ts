@@ -228,6 +228,21 @@ export const publicRegistryHost = (() => {
   }
 })();
 
+// Scan tokens are platform tokens, which the registry never honors over the
+// public host, so Trivy must pull through an in-cluster address
+if (
+  scanEnabled &&
+  publicRegistryHost &&
+  (scanRegistryEndpoint ?? "")
+    .replace(/^https?:\/\//, "")
+    .split("/")[0]
+    .split(":")[0]
+    .toLowerCase() === publicRegistryHost
+)
+  console.warn(
+    "SCAN_REGISTRY_ENDPOINT is the public host, where scan tokens are not honored, so scans of private images fail; point it at an in-cluster address",
+  );
+
 // Startup warnings for optional integrations
 if (!BILLING_BASE_URL)
   console.warn("BILLING_BASE_URL not set, billing disabled");

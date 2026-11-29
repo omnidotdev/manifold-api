@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  catalogLists,
   decideOciAccess,
+  honoredToken,
   isPublicRegistryHost,
   isPublicRegistryWrite,
   type OciTokenAuth,
@@ -72,9 +74,11 @@ const REPO = "33333333-3333-3333-3333-333333333333";
 const OTHER_REPO = "44444444-4444-4444-4444-444444444444";
 
 const token = (over: Partial<OciTokenAuth> = {}): OciTokenAuth => ({
+  id: "55555555-5555-5555-5555-555555555555",
   namespaceId: NS,
   repositoryId: null,
   scope: "write",
+  platform: false,
   ...over,
 });
 
@@ -179,5 +183,70 @@ describe("decideOciAccess — writes", () => {
       token({ scope: "admin" }),
     );
     expect(d.ok).toBe(true);
+  });
+});
+
+describe("decideOciAccess: repository-scoped read tokens", () => {
+  const shared = token({ scope: "read", repositoryId: REPO });
+
+  test("reads its own repository", () => {
+    const d = decideOciAccess("read", { id: NS }, { id: REPO, isPublic: false }, shared);
+    expect(d.ok).toBe(true);
+  });
+
+  test("never reads another repository of its namespace", () => {
+    const d = decideOciAccess(
+      "read",
+      { id: NS },
+      { id: OTHER_REPO, isPublic: false },
+      shared,
+    );
+    expect(d).toMatchObject({ ok: false, status: 403 });
+  });
+
+  test("never writes its own repository", () => {
+    const d = decideOciAccess("write", { id: NS }, { id: REPO, isPublic: false }, shared);
+    expect(d).toMatchObject({ ok: false, status: 403 });
+  });
+});
+
+describe("catalogLists: catalog visibility with auth on", () => {
+  const repo = (over: { id?: string; namespaceId?: string; isPublic?: boolean } = {}) => ({
+    id: REPO,
+    namespaceId: NS,
+    isPublic: false,
+    ...over,
+  });
+
+  test("public repositories are listed to everyone", () => {
+    expect(catalogLists(repo({ isPublic: true }), null)).toBe(true);
+  });
+
+  test("a private repository is listed only to its namespace's tokens", () => {
+    expect(catalogLists(repo(), null)).toBe(false);
+    expect(catalogLists(repo(), token({ namespaceId: OTHER_NS }))).toBe(false);
+    expect(catalogLists(repo(), token())).toBe(true);
+    expect(catalogLists(repo({ id: OTHER_REPO }), token())).toBe(true);
+  });
+
+  test("a repository-scoped token sees its own repository, never its siblings", () => {
+    const scoped = token({ scope: "read", repositoryId: REPO });
+    expect(catalogLists(repo(), scoped)).toBe(true);
+    expect(catalogLists(repo({ id: OTHER_REPO }), scoped)).toBe(false);
+    expect(catalogLists(repo({ id: OTHER_REPO, isPublic: true }), scoped)).toBe(true);
+  });
+});
+
+describe("honoredToken: platform tokens over the public host", () => {
+  test("a platform token is honored in-cluster only", () => {
+    const platform = token({ scope: "read", platform: true });
+    expect(honoredToken(platform, false)).toBe(platform);
+    expect(honoredToken(platform, true)).toBeNull();
+  });
+
+  test("anyone else's token is honored on every host", () => {
+    const user = token({ scope: "read" });
+    expect(honoredToken(user, true)).toBe(user);
+    expect(honoredToken(null, true)).toBeNull();
   });
 });
