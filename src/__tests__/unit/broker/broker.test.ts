@@ -64,24 +64,34 @@ describe("parseRegistryTokenBrokers", () => {
     ]);
   });
 
-  test("an entry with a malformed shared repository is dropped whole", () => {
-    for (const sharedRepositories of [
-      "omni/heartbeat-api",
-      [42],
-      ["omni"],
-      ["omni/"],
-      ["/heartbeat-api"],
-      ["Omni/heartbeat-api"],
-      ["omni/Heartbeat-api"],
-      ["omni/heartbeat-api:latest"],
-      ["omni/../fractal-core/website"],
-      // a namespace under the broker's own prefix belongs to a tenant
-      ["fractal-core/website"],
-    ]) {
-      expect(
-        parseRegistryTokenBrokers(JSON.stringify([entry({ sharedRepositories })])),
-      ).toEqual([]);
-    }
+  test("a malformed shared repository is dropped alone, never the entry", () => {
+    const [parsed] = parseRegistryTokenBrokers(
+      JSON.stringify([
+        entry({
+          sharedRepositories: [
+            42,
+            "omni",
+            "omni/",
+            "/heartbeat-api",
+            "Omni/heartbeat-api",
+            "omni/Heartbeat-api",
+            "omni/heartbeat-api:latest",
+            "omni/../fractal-core/website",
+            // a namespace under the broker's own prefix belongs to a tenant
+            "fractal-core/website",
+            "omni/heartbeat-api",
+          ],
+        }),
+      ]),
+    );
+    expect(parsed?.subject).toBe(broker.subject);
+    expect(parsed?.sharedRepositories).toEqual(["omni/heartbeat-api"]);
+
+    // a value that is not a list shares nothing, and the entry still works
+    const [notAList] = parseRegistryTokenBrokers(
+      JSON.stringify([entry({ sharedRepositories: "omni/heartbeat-api" })]),
+    );
+    expect(notAList?.sharedRepositories).toEqual([]);
   });
 
   test("drops malformed entries and keeps the valid ones", () => {

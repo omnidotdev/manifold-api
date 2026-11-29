@@ -75,24 +75,35 @@ const nonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
 
 /**
- * Parse an entry's `sharedRepositories`: `<namespace>/<repository>` paths,
- * none of them in a namespace under the broker's own prefix (those are
- * tenants' namespaces, never shared). Null when the list or any path is not
- * well-formed, which makes the whole entry invalid
+ * Parse entry `index`'s `sharedRepositories`: `<namespace>/<repository>`
+ * paths, none of them in a namespace under the broker's own prefix (those are
+ * tenants' namespaces, never shared). A path that is not well-formed is
+ * dropped with a warning, and a value that is not a list shares nothing: only
+ * ever less is shared, and the broker's pull and push tokens keep working
  */
 const parseSharedRepositories = (
   value: unknown,
   namespacePrefix: string,
-): string[] | null => {
+  index: number,
+): string[] => {
   if (value === undefined) return [];
-  if (!Array.isArray(value)) return null;
-  const paths = new Set<string>();
-  for (const item of value) {
-    if (typeof item !== "string") return null;
-    const path = parseRepositoryPath(item);
-    if (!path || path.namespace.startsWith(namespacePrefix)) return null;
-    paths.add(item);
+  if (!Array.isArray(value)) {
+    console.warn(
+      `REGISTRY_TOKEN_BROKERS entry ${index} sharedRepositories is not a list, nothing shared`,
+    );
+    return [];
   }
+  const paths = new Set<string>();
+  value.forEach((item, position) => {
+    const path = typeof item === "string" ? parseRepositoryPath(item) : null;
+    if (!path || path.namespace.startsWith(namespacePrefix)) {
+      console.warn(
+        `REGISTRY_TOKEN_BROKERS entry ${index} sharedRepositories item ${position} is invalid, ignored`,
+      );
+      return;
+    }
+    paths.add(`${path.namespace}/${path.repository}`);
+  });
   return [...paths].sort();
 };
 
@@ -106,10 +117,13 @@ const positiveSeconds = (value: unknown, fallback: number): number | null => {
 };
 
 /**
- * Validate one configured entry. Returns null for an entry that is not
+ * Validate configured entry `index`. Returns null for an entry that is not
  * well-formed, so one bad entry never widens or breaks the others
  */
-const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
+const parseEntry = (
+  raw: unknown,
+  index: number,
+): RegistryTokenBroker | null => {
   if (!raw || typeof raw !== "object") return null;
   const entry = raw as Record<string, unknown>;
 
@@ -153,8 +167,8 @@ const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
   const sharedRepositories = parseSharedRepositories(
     entry.sharedRepositories,
     entry.namespacePrefix,
+    index,
   );
-  if (sharedRepositories === null) return null;
 
   return {
     issuer: entry.issuer,
@@ -193,7 +207,7 @@ export const parseRegistryTokenBrokers = (
 
   const brokers: RegistryTokenBroker[] = [];
   parsed.forEach((raw, index) => {
-    const broker = parseEntry(raw);
+    const broker = parseEntry(raw, index);
     if (broker) {
       brokers.push(broker);
     } else {
