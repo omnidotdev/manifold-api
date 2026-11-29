@@ -3,7 +3,8 @@
  *
  * A pull token reads one whole namespace; a push token writes exactly one
  * repository in it. Nothing the broker mints is ever `admin`, and a namespace
- * outside the broker's prefix is out of its reach.
+ * outside the broker's prefix is out of its reach, except a shared
+ * repository it lists: a read token for exactly that one repository.
  */
 
 import {
@@ -11,6 +12,7 @@ import {
   DEFAULT_WRITE_TTL_SECONDS,
   MIN_TTL_SECONDS,
 } from "./config";
+import { isNamespaceName, isRepositoryName } from "./names";
 
 import type { RegistryTokenBroker } from "./config";
 
@@ -27,8 +29,17 @@ interface BrokerTokenRequest {
 export interface BrokerTokenPlan {
   namespace: string;
   scope: "read" | "write";
-  /** The one repository a push token writes, null for a pull token */
+  /**
+   * The one repository the token reaches: the one a push token writes or a
+   * shared one it reads. Null for a pull token of a whole namespace
+   */
   repository: string | null;
+  /**
+   * Whether it reads a shared repository (`sharedRepositories`), which is
+   * never provisioned: it must exist, in a namespace of the broker's
+   * organization
+   */
+  shared: boolean;
   ttlSeconds: number;
   name: string;
 }
@@ -38,18 +49,6 @@ interface BrokerRefusal {
   status: 400 | 403;
   error: string;
 }
-
-/** A namespace name: a lowercase DNS label */
-const NAMESPACE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
-
-/** One OCI repository path component */
-const PATH_COMPONENT = "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*";
-
-/** An OCI repository name inside a namespace, per the distribution spec */
-const REPOSITORY = new RegExp(`^${PATH_COMPONENT}(?:/${PATH_COMPONENT})*$`);
-
-/** Longest repository name accepted (the spec's practical limit) */
-const MAX_REPOSITORY_LENGTH = 255;
 
 /** Longest token label accepted */
 const MAX_NAME_LENGTH = 200;
@@ -65,8 +64,10 @@ const clampTtl = (
  *
  * The namespace must be a DNS label that starts with the broker's prefix and
  * has a name of its own after it. `read` covers the namespace and takes no
- * repository; `write` must name one. A lifetime outside the bounds is clamped
- * into them (the response says when the token expires), never refused
+ * repository; `write` must name one. Outside the prefix only `read` of one
+ * repository the broker lists in `sharedRepositories` is allowed, reading
+ * exactly that repository. A lifetime outside the bounds is clamped into them
+ * (the response says when the token expires), never refused
  */
 export const planBrokeredToken = (
   broker: RegistryTokenBroker,
@@ -74,17 +75,8 @@ export const planBrokeredToken = (
 ): BrokerTokenPlan | BrokerRefusal => {
   const { namespace, scope, repository } = request;
 
-  if (!NAMESPACE.test(namespace)) {
+  if (!isNamespaceName(namespace)) {
     return { status: 400, error: "Invalid namespace name" };
-  }
-  if (
-    !namespace.startsWith(broker.namespacePrefix) ||
-    namespace.length === broker.namespacePrefix.length
-  ) {
-    return {
-      status: 403,
-      error: "Namespace is outside this broker's prefix",
-    };
   }
 
   if (
@@ -95,6 +87,39 @@ export const planBrokeredToken = (
   }
   if (request.name !== undefined && request.name.length > MAX_NAME_LENGTH) {
     return { status: 400, error: "Token name is too long" };
+  }
+
+  if (
+    !namespace.startsWith(broker.namespacePrefix) ||
+    namespace.length === broker.namespacePrefix.length
+  ) {
+    // The listed paths are exact, so a match is a valid repository name and
+    // never one of the broker's own namespaces (see `sharedRepositories`)
+    if (
+      scope === "read" &&
+      repository !== undefined &&
+      broker.sharedRepositories.includes(`${namespace}/${repository}`)
+    ) {
+      return {
+        namespace,
+        scope,
+        repository,
+        shared: true,
+        ttlSeconds: clampTtl(
+          request.ttlSeconds,
+          DEFAULT_READ_TTL_SECONDS,
+          broker.maxReadTtlSeconds,
+        ),
+        name: request.name ?? `broker:shared:${namespace}/${repository}`,
+      };
+    }
+    return {
+      status: 403,
+      error:
+        repository === undefined
+          ? "Namespace is outside this broker's prefix"
+          : "Repository is not shared with this broker",
+    };
   }
 
   if (scope === "read") {
@@ -108,6 +133,7 @@ export const planBrokeredToken = (
       namespace,
       scope,
       repository: null,
+      shared: false,
       ttlSeconds: clampTtl(
         request.ttlSeconds,
         DEFAULT_READ_TTL_SECONDS,
@@ -118,11 +144,7 @@ export const planBrokeredToken = (
   }
 
   if (scope === "write") {
-    if (
-      repository === undefined ||
-      repository.length > MAX_REPOSITORY_LENGTH ||
-      !REPOSITORY.test(repository)
-    ) {
+    if (repository === undefined || !isRepositoryName(repository)) {
       return {
         status: 400,
         error: "A write token must name one valid repository",
@@ -132,6 +154,7 @@ export const planBrokeredToken = (
       namespace,
       scope,
       repository,
+      shared: false,
       ttlSeconds: clampTtl(
         request.ttlSeconds,
         DEFAULT_WRITE_TTL_SECONDS,

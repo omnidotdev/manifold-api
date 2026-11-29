@@ -35,8 +35,11 @@ interface BrokerApiOptions {
  * reads the whole namespace, or a push token that writes exactly one
  * repository. The namespace (and a push token's repository) is provisioned on
  * first use for the broker's organization; one that belongs to anyone else is
- * never adopted. Nothing minted here is `admin`, and the plaintext is returned
- * once and never stored.
+ * never adopted. Outside its prefix it only gets a read token for exactly one
+ * of its `sharedRepositories` (`scope: "read"` with that `namespace` and
+ * `repository`), which must already exist in a namespace of its organization.
+ * Nothing minted here is `admin`, and the plaintext is returned once and never
+ * stored.
  *
  * - `POST /api/broker/tokens` `{ namespace, scope, repository?, ttlSeconds?, name? }`
  * - `DELETE /api/broker/tokens/:id` revokes a token this broker minted

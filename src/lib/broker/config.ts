@@ -3,10 +3,14 @@
  *
  * A broker is a platform identity (an OIDC subject, such as the Fractal
  * operator's Kubernetes service account) that may provision namespaces under
- * one name prefix and mint short-lived tokens scoped to them. Entries come
- * from the `REGISTRY_TOKEN_BROKERS` env (set by Pulumi), so the trust is
- * GitOps-managed and reviewable, never a row someone inserted by hand.
+ * one name prefix and mint short-lived tokens scoped to them, plus read
+ * tokens for exactly one of the platform repositories it lists as shared.
+ * Entries come from the `REGISTRY_TOKEN_BROKERS` env (set by Pulumi), so the
+ * trust is GitOps-managed and reviewable, never a row someone inserted by
+ * hand.
  */
+
+import { parseRepositoryPath } from "./names";
 
 /** Shortest lifetime a brokered token may have, in seconds */
 export const MIN_TTL_SECONDS = 300;
@@ -51,6 +55,15 @@ export interface RegistryTokenBroker {
    * default: a platform identity reaches the API over the private network
    */
   allowPublicHost: boolean;
+  /**
+   * Platform repositories outside its prefix it may mint read tokens for, as
+   * `<namespace>/<repository>` paths (e.g. `omni/heartbeat-api`), sorted.
+   * Each such token reads exactly one of them: never a write, never another
+   * repository, and never one in a namespace another organization owns. For
+   * private platform images its workloads run in the namespaces it
+   * provisions, without making them public
+   */
+  sharedRepositories: readonly string[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -60,6 +73,28 @@ const NAMESPACE_PREFIX = /^[a-z0-9][a-z0-9-]*-$/;
 
 const nonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
+
+/**
+ * Parse an entry's `sharedRepositories`: `<namespace>/<repository>` paths,
+ * none of them in a namespace under the broker's own prefix (those are
+ * tenants' namespaces, never shared). Null when the list or any path is not
+ * well-formed, which makes the whole entry invalid
+ */
+const parseSharedRepositories = (
+  value: unknown,
+  namespacePrefix: string,
+): string[] | null => {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return null;
+  const paths = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== "string") return null;
+    const path = parseRepositoryPath(item);
+    if (!path || path.namespace.startsWith(namespacePrefix)) return null;
+    paths.add(item);
+  }
+  return [...paths].sort();
+};
 
 const positiveSeconds = (value: unknown, fallback: number): number | null => {
   if (value === undefined) return fallback;
@@ -115,6 +150,12 @@ const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
   );
   if (maxReadTtlSeconds === null || maxWriteTtlSeconds === null) return null;
 
+  const sharedRepositories = parseSharedRepositories(
+    entry.sharedRepositories,
+    entry.namespacePrefix,
+  );
+  if (sharedRepositories === null) return null;
+
   return {
     issuer: entry.issuer,
     audience: entry.audience,
@@ -126,6 +167,7 @@ const parseEntry = (raw: unknown): RegistryTokenBroker | null => {
     maxReadTtlSeconds,
     maxWriteTtlSeconds,
     allowPublicHost: (entry.allowPublicHost as boolean | undefined) ?? false,
+    sharedRepositories,
   };
 };
 

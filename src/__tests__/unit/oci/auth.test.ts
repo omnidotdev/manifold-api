@@ -181,3 +181,27 @@ describe("decideOciAccess — writes", () => {
     expect(d.ok).toBe(true);
   });
 });
+
+describe("decideOciAccess: repository-scoped read tokens", () => {
+  const shared = token({ scope: "read", repositoryId: REPO });
+
+  test("reads its own repository", () => {
+    const d = decideOciAccess("read", { id: NS }, { id: REPO, isPublic: false }, shared);
+    expect(d.ok).toBe(true);
+  });
+
+  test("never reads another repository of its namespace", () => {
+    const d = decideOciAccess(
+      "read",
+      { id: NS },
+      { id: OTHER_REPO, isPublic: false },
+      shared,
+    );
+    expect(d).toMatchObject({ ok: false, status: 403 });
+  });
+
+  test("never writes its own repository", () => {
+    const d = decideOciAccess("write", { id: NS }, { id: REPO, isPublic: false }, shared);
+    expect(d).toMatchObject({ ok: false, status: 403 });
+  });
+});

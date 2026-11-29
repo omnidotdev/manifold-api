@@ -50,7 +50,7 @@ See `.env.local.template` for all available configuration options with descripti
 | `BLOB_STORAGE_BACKEND` | `fs` | Storage backend (`fs` or `s3`) |
 | `BLOB_STORAGE_DIR` | `.blobs` | Filesystem storage directory |
 | `FEDERATION_ENABLED` | `false` | Enable federation proxy |
-| `REGISTRY_TOKEN_BROKERS` | `[]` | Platform identities that may provision namespaces under a prefix and mint short-lived read or single-repository write tokens for them (see `.env.local.template`) |
+| `REGISTRY_TOKEN_BROKERS` | `[]` | Platform identities that may provision namespaces under a prefix and mint short-lived read or single-repository write tokens for them, plus read tokens for exactly one of the platform repositories they list as shared (see `.env.local.template`) |
 
 ## Development
 
