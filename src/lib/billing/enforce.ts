@@ -203,6 +203,55 @@ const orgStoredBytes = async (orgId: string, db: Db): Promise<number> => {
   return Number(row?.total ?? 0);
 };
 
+/** Storage headroom for an org with a finite storage cap */
+export interface StorageAllowance {
+  /** Tier storage cap in bytes */
+  limit: number;
+  /** Bytes the org stores now */
+  current: number;
+  /** Bytes still accepted before the cap (never negative) */
+  remaining: number;
+  /** Tier name, for the limit-exceeded response */
+  tier: string;
+}
+
+type StorageDeps = {
+  db?: Db;
+  resolve?: ResolveEntitlements;
+  exempt?: readonly string[];
+};
+
+/**
+ * Resolve how many more bytes an org may store. Returns `null` when there is no
+ * cap to enforce (billing exempt, billing unconfigured, or an unlimited tier),
+ * so streaming upload paths can bound the bytes they accept as they arrive
+ */
+export const getStorageAllowance = async (
+  orgId: string,
+  {
+    db = dbPool,
+    resolve = resolveEntitlements,
+    exempt = billingExemptOrganizationIds,
+  }: StorageDeps = {},
+): Promise<StorageAllowance | null> => {
+  if (isBillingExempt(orgId, exempt)) return null;
+  const entitlements = await resolve(orgId);
+  const limit = getLimit(entitlements, "max_storage_bytes");
+  if (limit === -1) return null;
+
+  const current = await orgStoredBytes(orgId, db);
+  return {
+    limit,
+    current,
+    remaining: Math.max(0, limit - current),
+    tier: getTier(entitlements),
+  };
+};
+
+/** The 402 response for an upload that does not fit in the storage cap */
+export const storageLimitExceeded = (allowance: StorageAllowance) =>
+  limitExceeded("Storage", allowance.current, allowance.limit, allowance.tier);
+
 /**
  * Enforce the `max_storage_bytes` gauge limit before accepting a push of
  * `incomingBytes`. Returns a 402 `{ status, body }` when the org's current
@@ -219,24 +268,14 @@ const orgStoredBytes = async (orgId: string, db: Db): Promise<number> => {
 export const enforceStorageLimit = async (
   orgId: string,
   incomingBytes: number,
-  {
-    db = dbPool,
-    resolve = resolveEntitlements,
-    exempt = billingExemptOrganizationIds,
-  }: {
-    db?: Db;
-    resolve?: ResolveEntitlements;
-    exempt?: readonly string[];
-  } = {},
+  deps: StorageDeps = {},
 ): Promise<{ status: number; body: unknown } | null> => {
-  if (isBillingExempt(orgId, exempt)) return null;
-  const entitlements = await resolve(orgId);
-  const limit = getLimit(entitlements, "max_storage_bytes");
-  if (limit === -1) return null;
+  const allowance = await getStorageAllowance(orgId, deps);
+  if (!allowance) return null;
 
-  const current = await orgStoredBytes(orgId, db);
-  if (current + incomingBytes > limit) {
-    return limitExceeded("Storage", current, limit, getTier(entitlements));
+  // At the cap nothing fits, not even an upload of unknown size
+  if (allowance.remaining === 0 || incomingBytes > allowance.remaining) {
+    return storageLimitExceeded(allowance);
   }
   return null;
 };
