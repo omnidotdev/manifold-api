@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   catalogLists,
   decideOciAccess,
+  honoredToken,
   isPublicRegistryHost,
   isPublicRegistryWrite,
   type OciTokenAuth,
@@ -76,6 +77,7 @@ const token = (over: Partial<OciTokenAuth> = {}): OciTokenAuth => ({
   namespaceId: NS,
   repositoryId: null,
   scope: "write",
+  platform: false,
   ...over,
 });
 
@@ -231,5 +233,19 @@ describe("catalogLists: catalog visibility with auth on", () => {
     expect(catalogLists(repo(), scoped)).toBe(true);
     expect(catalogLists(repo({ id: OTHER_REPO }), scoped)).toBe(false);
     expect(catalogLists(repo({ id: OTHER_REPO, isPublic: true }), scoped)).toBe(true);
+  });
+});
+
+describe("honoredToken: platform tokens over the public host", () => {
+  test("a platform token is honored in-cluster only", () => {
+    const platform = token({ scope: "read", platform: true });
+    expect(honoredToken(platform, false)).toBe(platform);
+    expect(honoredToken(platform, true)).toBeNull();
+  });
+
+  test("anyone else's token is honored on every host", () => {
+    const user = token({ scope: "read" });
+    expect(honoredToken(user, true)).toBe(user);
+    expect(honoredToken(null, true)).toBeNull();
   });
 });

@@ -62,6 +62,7 @@ import {
   authenticateOciToken,
   authorizeOci,
   catalogLists,
+  honoredToken,
   isPublicRegistryHost,
   isPublicRegistryWrite,
   registryAuthChallenge,
@@ -1009,6 +1010,7 @@ const handleMountBlob = async (
   mountDigest: string,
   fromRepo: string | undefined,
   authHeader: string | null,
+  viaPublicHost: boolean,
   set: { status?: number | string; headers: Record<string, string | number> },
 ) => {
   const { namespace, repo } = parseRepoName(name);
@@ -1030,7 +1032,8 @@ const handleMountBlob = async (
   const source = await resolveMountSource(mountDigest, fromRepo, {
     requireAuth: registryRequireAuth,
     canRead: async (fromNs, fromName) =>
-      (await authorizeOci(fromNs, fromName, "read", authHeader)).ok,
+      (await authorizeOci(fromNs, fromName, "read", authHeader, viaPublicHost))
+        .ok,
   });
 
   // Only a real stored blob can be mounted; otherwise start a normal upload.
@@ -1795,6 +1798,12 @@ const ociRouter = new Elysia({ prefix: "/v2" })
     }
 
     const method = request.method;
+    // Requests over the public host never act with a platform token (see
+    // honoredToken): those are only ever used in-cluster
+    const viaPublicHost = isPublicRegistryHost(
+      request.headers.get("host"),
+      publicRegistryHost,
+    );
 
     // Containment while REGISTRY_REQUIRE_AUTH is off: refuse anonymous WRITES
     // that arrived via the public host. With auth off the registry is fully
@@ -1828,7 +1837,7 @@ const ociRouter = new Elysia({ prefix: "/v2" })
       !registryRequireAuth &&
       route.kind !== "catalog" &&
       (method === "GET" || method === "HEAD") &&
-      isPublicRegistryHost(request.headers.get("host"), publicRegistryHost)
+      viaPublicHost
     ) {
       const { namespace, repo } = parseRepoName(route.name);
       const decision = await authorizeOci(
@@ -1836,6 +1845,7 @@ const ociRouter = new Elysia({ prefix: "/v2" })
         repo,
         "read",
         request.headers.get("authorization"),
+        viaPublicHost,
       );
       if (!decision.ok) {
         set.status = decision.status;
@@ -1865,6 +1875,7 @@ const ociRouter = new Elysia({ prefix: "/v2" })
         repo,
         isWrite ? "write" : "read",
         request.headers.get("authorization"),
+        viaPublicHost,
       );
       if (!decision.ok) {
         set.status = decision.status;
@@ -1881,7 +1892,12 @@ const ociRouter = new Elysia({ prefix: "/v2" })
       case "catalog":
         if (method === "GET") {
           const catalogAuth = registryRequireAuth
-            ? await authenticateOciToken(request.headers.get("authorization"))
+            ? honoredToken(
+                await authenticateOciToken(
+                  request.headers.get("authorization"),
+                ),
+                viaPublicHost,
+              )
             : null;
           return handleCatalog(query as Record<string, string>, {
             filter: registryRequireAuth,
@@ -1937,6 +1953,7 @@ const ociRouter = new Elysia({ prefix: "/v2" })
               q.mount,
               q.from,
               request.headers.get("authorization"),
+              viaPublicHost,
               set,
             );
           return handleStartUpload(route.name, set);

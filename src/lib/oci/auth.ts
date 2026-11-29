@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { checkTokenPermission } from "lib/auth/checkTokenPermission";
+import { isPlatformToken } from "lib/auth/platformTokens";
 import { hashToken, isValidTokenFormat } from "lib/auth/token";
 import { dbPool } from "lib/db";
 import { apiTokenTable, namespaceTable, repositoryTable } from "lib/db/schema";
@@ -75,7 +76,24 @@ export interface OciTokenAuth {
   namespaceId: string;
   repositoryId: string | null;
   scope: TokenScope;
+  /** Minted by the platform for itself (`lib/auth/platformTokens`) */
+  platform: boolean;
 }
+
+/**
+ * The token a request acts with: `auth`, except a platform-minted one that
+ * arrived over the public host, which acts as no token at all.
+ *
+ * The platform's tokens (the registry token broker's, the scanner's) are only
+ * ever used in-cluster, by kubelet, builds, and the scan worker. One presented
+ * from the internet was copied out of a tenant namespace or a build, so it is
+ * not honored there: what it reads (a project's images, a shared platform
+ * image) stays out of reach from outside the cluster
+ */
+export const honoredToken = (
+  auth: OciTokenAuth | null,
+  viaPublicHost: boolean,
+): OciTokenAuth | null => (auth?.platform && viaPublicHost ? null : auth);
 
 /** Pull the token out of a Basic (`base64(user:token)`) or Bearer header. */
 const extractToken = (authHeader: string | null): string | null => {
@@ -129,6 +147,7 @@ export const authenticateOciToken = async (
     namespaceId: row.namespaceId,
     repositoryId: row.repositoryId,
     scope: row.scope as TokenScope,
+    platform: isPlatformToken(row.createdBy),
   };
 };
 
@@ -232,13 +251,16 @@ export const decideOciAccess = (
 /**
  * Authorize an OCI `read`/`write` against `<namespace>/<repo>`. Resolves the
  * namespace + repo, short-circuits anonymous public reads (the hot path, no
- * token lookup), then applies {@link decideOciAccess}.
+ * token lookup), then applies {@link decideOciAccess}. A platform token on a
+ * request that arrived over the public host (`viaPublicHost`) is not honored
+ * ({@link honoredToken}).
  */
 export const authorizeOci = async (
   namespaceName: string,
   repoName: string,
   operation: OciOperation,
   authHeader: string | null,
+  viaPublicHost = false,
 ): Promise<OciAuthDecision> => {
   const [ns] = await dbPool
     .select()
@@ -262,7 +284,10 @@ export const authorizeOci = async (
 
   if (operation === "read" && repo?.isPublic) return { ok: true };
 
-  const auth = await authenticateOciToken(authHeader);
+  const auth = honoredToken(
+    await authenticateOciToken(authHeader),
+    viaPublicHost,
+  );
   return decideOciAccess(
     operation,
     ns ? { id: ns.id } : undefined,

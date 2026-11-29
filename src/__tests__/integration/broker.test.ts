@@ -114,6 +114,10 @@ describe("registry token broker", () => {
     expect((await authorizeOci("fractal-core", "website", "read", auth)).ok).toBe(
       true,
     );
+    // not over the public host: platform tokens are only used in-cluster
+    expect(
+      (await authorizeOci("fractal-core", "website", "read", auth, true)).ok,
+    ).toBe(false);
     expect(
       (await authorizeOci("fractal-core", "website", "write", auth)).ok,
     ).toBe(false);
@@ -370,6 +374,10 @@ describe("registry token broker: shared repositories", () => {
     expect(
       (await authorizeOci("omni", "heartbeat-api", "read", auth)).ok,
     ).toBe(true);
+    // a platform token copied out of the cluster reads nothing from outside it
+    expect(
+      (await authorizeOci("omni", "heartbeat-api", "read", auth, true)).ok,
+    ).toBe(false);
     expect(
       (await authorizeOci("omni", "heartbeat-api", "write", auth)).ok,
     ).toBe(false);
