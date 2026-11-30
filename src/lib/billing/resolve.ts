@@ -120,10 +120,10 @@ const resolveEntitlements = createEntitlementsResolver(billing);
 
 /**
  * Parse a raw entitlement value. Aether returns values as raw JSON, so a limit
- * arrives as a number (`-1`, `10737418240`) even though the shared billing
- * type declares a string; both shapes are accepted, plus booleans and the
- * `unlimited` sentinel. Returns `null` when absent or unparseable so the
- * caller falls back to the tier default instead of treating it as unlimited
+ * arrives as a number (`-1`, `10737418240`); a numeric string, a boolean and
+ * the `unlimited` sentinel are accepted too. Returns `null` when absent or
+ * unparseable so the caller falls back to the tier default instead of treating
+ * it as unlimited
  */
 const parseLimitValue = (value: unknown): number | null => {
   if (value === null || value === undefined) return null;
@@ -154,8 +154,8 @@ const limitFromNumber = (num: number): number | null => {
  * Get the current tier name from entitlements
  */
 function getTier(entitlements: EntitlementsResponse | null): Tier {
-  // Typed as a string, but read defensively since Aether sends raw JSON
-  const raw: unknown = entitlements?.entitlements.find(
+  // Only a string names a tier; any other shape is the free tier
+  const raw = entitlements?.entitlements.find(
     (e) => e.featureKey === "tier",
   )?.value;
 
