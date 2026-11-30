@@ -10,7 +10,11 @@ import {
 
 import type { EntitlementsResponse } from "@omnidotdev/providers";
 
-const plan = (values: Record<string, string>): EntitlementsResponse => ({
+// Values are typed as strings by the shared billing type, but Aether sends raw
+// JSON, so tests feed both shapes
+const plan = (
+  values: Record<string, string | number | boolean>,
+): EntitlementsResponse => ({
   billingAccountId: "ba-1",
   entityType: "organization",
   entityId: "org-1",
@@ -19,7 +23,7 @@ const plan = (values: Record<string, string>): EntitlementsResponse => ({
     id: featureKey,
     productId: "manifold",
     featureKey,
-    value,
+    value: value as string,
     source: "plan",
     validFrom: "2026-01-01T00:00:00Z",
     validUntil: null,
@@ -132,5 +136,34 @@ describe("isAllowed and isFeatureEnabled", () => {
 
   it("treats an unknown tier name as free", () => {
     expect(getTier(plan({ tier: "platinum" }))).toBe("free");
+  });
+});
+
+describe("numeric entitlement values (the shape Aether sends)", () => {
+  const team = plan({
+    tier: "team",
+    max_storage_bytes: 107374182400,
+    max_private_repos: -1,
+    max_webhooks: 0,
+    sso_enabled: 1,
+    audit_logs: true,
+  });
+
+  it("reads numeric limits without throwing", () => {
+    expect(getLimit(team, "max_storage_bytes")).toBe(107374182400);
+    expect(getLimit(team, "max_private_repos")).toBe(-1);
+    expect(getLimit(team, "max_webhooks")).toBe(0);
+    expect(getTier(team)).toBe("team");
+  });
+
+  it("reads numeric and boolean feature flags", () => {
+    expect(isFeatureEnabled(team, "sso_enabled")).toBe(true);
+    expect(isFeatureEnabled(team, "audit_logs")).toBe(true);
+    expect(isAllowed(team, "max_private_repos", 1000)).toBe(true);
+  });
+
+  it("falls back to the tier default for a value it cannot trust", () => {
+    const odd = plan({ tier: "free", max_private_repos: -7 });
+    expect(getLimit(odd, "max_private_repos")).toBe(3);
   });
 });
