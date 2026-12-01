@@ -6,6 +6,7 @@ import ms from "ms";
 
 import { isPlatformToken } from "lib/auth/platformTokens";
 import { hashToken, isValidTokenFormat } from "lib/auth/token";
+import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
 import { dbPool } from "lib/db";
 import { apiTokenTable, namespaceTable } from "lib/db/schema";
@@ -87,11 +88,18 @@ class AuthenticationError extends Error {
   }
 }
 
+/**
+ * Userinfo claims (organization membership) are cached per token for 30
+ * seconds and dropped a minute after their last fetch, so a membership change
+ * or a token the identity provider no longer honors takes effect within 30
+ * seconds
+ */
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
-      staleTime: ms("2m"),
+      staleTime: ms("30s"),
+      gcTime: ms("1m"),
     },
   },
 });
@@ -268,7 +276,10 @@ const resolveUser: ResolveUserFn<ContextObserver, GraphQLContext> = async (
 
     // fetch additional claims from userinfo (org membership, profile data)
     // access tokens may not contain all claims, userinfo provides the full set
-    const claims = await queryClient.ensureQueryData({
+    // fetchQuery honors staleTime (ensureQueryData would serve the cached
+    // claims however stale, and a server never garbage collects them by
+    // default)
+    const claims = await fetchWithOutageGrace(queryClient, {
       queryKey: ["UserInfo", { accessToken }],
       queryFn: async () => {
         const response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
@@ -279,7 +290,7 @@ const resolveUser: ResolveUserFn<ContextObserver, GraphQLContext> = async (
 
         if (!response.ok) {
           throw new AuthenticationError(
-            "Invalid access token or request failed",
+            `Userinfo request failed (${response.status})`,
             "USERINFO_FAILED",
           );
         }
