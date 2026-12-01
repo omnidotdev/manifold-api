@@ -161,16 +161,29 @@ export const getInUseImages = async (): Promise<InUseImages | null> => {
   const ca = readServiceAccountFile("ca.crt");
   if (!token || !ca) return null;
 
+  // Paged, so a cluster-wide pod list never arrives as one huge response. Any
+  // non-OK page (an expired continue token is a 410) throws, and the caller
+  // fails safe
   const list = async <T>(path: string): Promise<T[]> => {
-    const response = await fetch(`${K8S_API}${path}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(30_000),
-      // Bun reads `tls` to trust the in-cluster CA for this request
-      tls: { ca },
-    } as RequestInit & { tls: { ca: string } });
-    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
-    const body = (await response.json()) as { items?: T[] };
-    return body.items ?? [];
+    const items: T[] = [];
+    let cont = "";
+    do {
+      const query = `?limit=500${cont ? `&continue=${encodeURIComponent(cont)}` : ""}`;
+      const response = await fetch(`${K8S_API}${path}${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(30_000),
+        // Bun reads `tls` to trust the in-cluster CA for this request
+        tls: { ca },
+      } as RequestInit & { tls: { ca: string } });
+      if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+      const body = (await response.json()) as {
+        items?: T[];
+        metadata?: { continue?: string };
+      };
+      items.push(...(body.items ?? []));
+      cont = body.metadata?.continue ?? "";
+    } while (cont);
+    return items;
   };
 
   try {
@@ -204,4 +217,8 @@ export const isTagInUse = (
   inUse: InUseImages,
 ): boolean =>
   inUse.digests.has(tag.digest) ||
-  inUse.tagRefs.has(`${tag.namespace}/${tag.repository}:${tag.name}`);
+  inUse.tagRefs.has(`${tag.namespace}/${tag.repository}:${tag.name}`) ||
+  // A single-segment push (`host/kiln:abc`) is stored under the `library`
+  // namespace, but workloads name it without one
+  (tag.namespace === "library" &&
+    inUse.tagRefs.has(`${tag.repository}:${tag.name}`));

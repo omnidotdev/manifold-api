@@ -127,6 +127,16 @@ describe("isTagInUse", () => {
     ).toBe(true);
   });
 
+  test("matches a single-segment image stored under library/", () => {
+    const kiln = classifyImageRefs(["10.0.1.10:30501/kiln:abc"]);
+    expect(
+      isTagInUse(
+        { digest: "sha256:x", namespace: "library", repository: "kiln", name: "abc" },
+        kiln,
+      ),
+    ).toBe(true);
+  });
+
   test("leaves an unreferenced tag prunable", () => {
     expect(isTagInUse(tag({}), inUse)).toBe(false);
     // same tag name in another repository is not protected
