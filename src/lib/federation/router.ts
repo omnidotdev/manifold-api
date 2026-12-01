@@ -25,14 +25,19 @@ const extractBearerToken = (authHeader: string | null): string | null => {
  * Admin federation router.
  */
 const federationRouter = new Elysia({ prefix: "/admin/federation" })
-  // Require JWT auth on all federation admin routes
+  // Closed until these routes verify an Omni staff identity. The old guard
+  // accepted any bearer string that was not an `mf_` token, so anyone could
+  // list or register federated upstream sources. Nothing uses these routes
+  // today (no federated sources exist), so every request is refused
   .onBeforeHandle(({ headers, set }) => {
     const token = extractBearerToken(headers.authorization ?? null);
 
-    if (!token || token.startsWith("mf_")) {
-      set.status = 401;
-      return { error: "Admin authentication required" };
-    }
+    set.status = token ? 403 : 401;
+    return {
+      error: token
+        ? "Federation administration is not available"
+        : "Admin authentication required",
+    };
   })
 
   // List all federated sources
