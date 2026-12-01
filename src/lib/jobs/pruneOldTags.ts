@@ -2,8 +2,13 @@ import { desc, eq, inArray, sql } from "drizzle-orm";
 
 import { tagRetentionCount } from "lib/config/env.config";
 import { dbPool } from "lib/db";
-import { artifactTable, tagTable } from "lib/db/schema";
-import { getDeployedDigests } from "./deployedDigests";
+import {
+  artifactTable,
+  namespaceTable,
+  repositoryTable,
+  tagTable,
+} from "lib/db/schema";
+import { getInUseImages, isTagInUse } from "./deployedDigests";
 
 /** Default prune interval: 6 hours */
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -12,9 +17,10 @@ const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
  * Enforce tag retention policy by pruning the oldest tags beyond
  * the configured limit per repository.
  *
- * Tags whose image is currently deployed (or a rollback candidate) in the
- * Fractal fleet are never pruned, so a running service or its rollback target
- * can never lose its image to retention. The orphaned artifacts left behind are
+ * Tags whose image is in use anywhere in the cluster are never pruned: a
+ * FractalService's deployed image or rollback candidate, or any image a pod,
+ * pod template, or ReplicaSet names, by digest or by tag. So no pod, rescheduled
+ * or rolled back, can lose its image to retention. The orphaned artifacts left behind are
  * cleaned up by the separate blob GC job.
  *
  * @returns Count of pruned tags
@@ -22,13 +28,13 @@ const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const pruneOldTags = async (): Promise<number> => {
   if (tagRetentionCount <= 0) return 0;
 
-  // Never prune a tag whose image is in use by the fleet. Fail SAFE: if the
-  // deployed-digest set can't be resolved (no in-cluster creds, RBAC denied,
-  // API error), skip pruning this cycle rather than risk deleting a live image.
-  const protectedDigests = await getDeployedDigests();
-  if (protectedDigests === null) {
+  // Never prune a tag whose image is in use in the cluster. Fail SAFE: if the
+  // in-use set can't be resolved (no in-cluster creds, RBAC denied, API
+  // error), skip pruning this cycle rather than risk deleting a live image.
+  const inUse = await getInUseImages();
+  if (inUse === null) {
     console.warn(
-      "[retention] could not resolve deployed image digests; skipping prune this cycle",
+      "[retention] could not resolve in-use images; skipping prune this cycle",
     );
     return 0;
   }
@@ -52,15 +58,26 @@ const pruneOldTags = async (): Promise<number> => {
     // their artifact digest so in-use images can be filtered out. Keep the N
     // most recent AND any in-use image regardless of age.
     const candidates = await dbPool
-      .select({ id: tagTable.id, digest: artifactTable.digest })
+      .select({
+        id: tagTable.id,
+        digest: artifactTable.digest,
+        name: tagTable.name,
+        repository: repositoryTable.name,
+        namespace: namespaceTable.name,
+      })
       .from(tagTable)
       .innerJoin(artifactTable, eq(tagTable.artifactId, artifactTable.id))
+      .innerJoin(repositoryTable, eq(tagTable.repositoryId, repositoryTable.id))
+      .innerJoin(
+        namespaceTable,
+        eq(repositoryTable.namespaceId, namespaceTable.id),
+      )
       .where(eq(tagTable.repositoryId, repositoryId))
       .orderBy(desc(tagTable.updatedAt))
       .offset(tagRetentionCount);
 
     const ids = candidates
-      .filter((candidate) => !protectedDigests.has(candidate.digest))
+      .filter((candidate) => !isTagInUse(candidate, inUse))
       .map((candidate) => candidate.id);
 
     if (ids.length === 0) continue;

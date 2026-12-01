@@ -3,6 +3,7 @@ import { and, inArray, isNotNull } from "drizzle-orm";
 import { dbPool } from "lib/db";
 import { artifactTable, tagTable } from "lib/db/schema";
 import { storage } from "lib/storage";
+import { getInUseImages } from "./deployedDigests";
 
 /** Default GC interval: 6 hours */
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -85,6 +86,17 @@ const gcOrphanedBlobs = async (): Promise<{
   deleted: number;
   freedBytes: number;
 }> => {
+  // Images in use in the cluster are roots too: a pod pinned by digest keeps
+  // its manifest and layers even after its tag moved or was pruned. Fail SAFE:
+  // if the in-use set can't be read, skip this run rather than collect blind
+  const inUse = await getInUseImages();
+  if (inUse === null) {
+    console.warn(
+      "[gc] could not resolve in-use images; skipping blob GC this cycle",
+    );
+    return { deleted: 0, freedBytes: 0 };
+  }
+
   // Step 1: Collect all artifact IDs that have at least one tag
   const taggedRows = await dbPool
     .select({ artifactId: tagTable.artifactId })
@@ -95,14 +107,23 @@ const gcOrphanedBlobs = async (): Promise<{
   if (taggedIds.size === 0) return { deleted: 0, freedBytes: 0 };
 
   // Step 2: Load tagged artifacts (these are typically manifests with inline content)
-  const taggedArtifacts = await dbPool
-    .select({
-      id: artifactTable.id,
-      digest: artifactTable.digest,
-      content: artifactTable.content,
-    })
-    .from(artifactTable)
-    .where(inArray(artifactTable.id, [...taggedIds]));
+  const rootColumns = {
+    id: artifactTable.id,
+    digest: artifactTable.digest,
+    content: artifactTable.content,
+  };
+  const taggedArtifacts = [
+    ...(await dbPool
+      .select(rootColumns)
+      .from(artifactTable)
+      .where(inArray(artifactTable.id, [...taggedIds]))),
+    ...(inUse.digests.size > 0
+      ? await dbPool
+          .select(rootColumns)
+          .from(artifactTable)
+          .where(inArray(artifactTable.digest, [...inUse.digests]))
+      : []),
+  ];
 
   // Step 3: Build the live set by walking manifest references
   const liveDigests = new Set<string>();
