@@ -286,6 +286,7 @@ const resolveUser: ResolveUserFn<ContextObserver, GraphQLContext> = async (
           headers: {
             Authorization: `Bearer ${accessToken}`,
           },
+          signal: AbortSignal.timeout(10_000),
         });
 
         if (!response.ok) {
