@@ -1,3 +1,8 @@
+// Load-time test database location, imported first so it wins over ES import
+// hoisting (modules that freeze DATABASE_URL at import then see this run's
+// container)
+import "./setup/testDatabaseUrl";
+
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
