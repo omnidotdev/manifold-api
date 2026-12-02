@@ -2,13 +2,17 @@
 // @see https://github.com/testcontainers/testcontainers-node/issues/807
 // The issue is marked resolved but still hangs with Bun as of testcontainers v11.11.0
 
-const CONTAINER_LABEL = "template-elysia-test";
-const CONTAINER_NAME = "template-elysia-test-postgres";
+import {
+  CONTAINER_LABEL,
+  CONTAINER_NAME,
+  POSTGRES_DB,
+  POSTGRES_PASSWORD,
+  POSTGRES_PORT,
+  POSTGRES_USER,
+  TEST_DATABASE_URL,
+} from "./testDatabaseUrl";
+
 const POSTGRES_IMAGE = "postgres:16-alpine";
-const POSTGRES_USER = "test";
-const POSTGRES_PASSWORD = "test";
-const POSTGRES_DB = "template_elysia_test";
-const POSTGRES_PORT = "54320"; // Use non-standard port to avoid conflicts
 
 interface PostgresContainer {
   getConnectionUri: () => string;
@@ -23,7 +27,9 @@ let container: PostgresContainer | null = null;
  */
 const waitForPostgres = async (
   containerName: string,
-  timeoutMs = 30000,
+  // initdb alone can take tens of seconds on a loaded machine (several suites
+  // starting containers at once), so allow well beyond a quiet start
+  timeoutMs = 120_000,
 ): Promise<void> => {
   const startTime = Date.now();
 
@@ -80,27 +86,56 @@ const waitForPostgres = async (
   throw new Error(`PostgreSQL not ready after ${timeoutMs}ms`);
 };
 
+/** Whether a process with this pid is still running */
+const isProcessAlive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+
+    return true;
+  } catch (error) {
+    // EPERM: the process exists but belongs to another user
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
 /**
- * Clean up any orphaned test containers from previous runs.
+ * Clean up this repo's test containers left behind by runs that have exited.
+ * A container belongs to a live run while the pid in its label is running, so
+ * concurrent runs (another worktree of this repo) keep their databases
  */
 export const cleanupOrphanedContainers = async (): Promise<void> => {
   try {
     const result = Bun.spawnSync({
-      cmd: ["docker", "ps", "-aq", "--filter", `label=${CONTAINER_LABEL}`],
+      cmd: [
+        "docker",
+        "ps",
+        "-a",
+        "--filter",
+        `label=${CONTAINER_LABEL}`,
+        "--format",
+        `{{.ID}} {{.Label "${CONTAINER_LABEL}"}}`,
+      ],
     });
 
-    const containerIds = result.stdout
+    const orphanIds = result.stdout
       .toString()
       .trim()
       .split("\n")
-      .filter(Boolean);
+      .filter(Boolean)
+      .map((line) => line.split(" "))
+      .filter(([, ownerPid]) => {
+        const pid = Number(ownerPid);
 
-    if (containerIds.length > 0) {
+        return !Number.isInteger(pid) || pid <= 0 || !isProcessAlive(pid);
+      })
+      .flatMap(([id]) => (id ? [id] : []));
+
+    if (orphanIds.length > 0) {
       console.log(
-        `[preload] Removing ${containerIds.length} orphaned container(s)...`,
+        `[preload] Removing ${orphanIds.length} orphaned container(s)...`,
       );
       Bun.spawnSync({
-        cmd: ["docker", "rm", "-f", ...containerIds],
+        cmd: ["docker", "rm", "-f", ...orphanIds],
       });
     }
   } catch {
@@ -122,7 +157,7 @@ export const startPostgresContainer = async (): Promise<PostgresContainer> => {
       "--name",
       CONTAINER_NAME,
       "--label",
-      `${CONTAINER_LABEL}=true`,
+      `${CONTAINER_LABEL}=${process.pid}`,
       "--network",
       "host",
       "-e",
@@ -147,7 +182,7 @@ export const startPostgresContainer = async (): Promise<PostgresContainer> => {
     );
   }
 
-  const connectionUri = `postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${POSTGRES_DB}`;
+  const connectionUri = TEST_DATABASE_URL;
 
   // Wait for PostgreSQL to be ready
   await waitForPostgres(CONTAINER_NAME);
