@@ -244,6 +244,10 @@ if (
   );
 
 // Startup warnings for optional integrations
+if (!GRAPHQL_MAX_COMPLEXITY_COST)
+  console.warn(
+    "GRAPHQL_MAX_COMPLEXITY_COST not set, using the default query cost limit",
+  );
 if (!BILLING_BASE_URL)
   console.warn("BILLING_BASE_URL not set, billing disabled");
 if (!AUTHZ_API_URL)

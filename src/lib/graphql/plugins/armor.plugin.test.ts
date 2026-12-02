@@ -1,8 +1,12 @@
-import { describe, expect, it, mock } from "bun:test";
+import { describe, expect, it } from "bun:test";
 
 import { createSchema, createYoga } from "graphql-yoga";
 
-import armorPlugin from "./armor.plugin";
+import armorPlugin, {
+  DEFAULT_MAX_COST,
+  createArmorPlugins,
+  resolveMaxCost,
+} from "./armor.plugin";
 
 const schema = createSchema({
   typeDefs: /* GraphQL */ `
@@ -27,25 +31,11 @@ const schema = createSchema({
 
 const yoga = createYoga({ schema, plugins: armorPlugin, maskedErrors: false });
 
-// Production leaves GRAPHQL_MAX_COMPLEXITY_COST unset (no cost ceiling), so
-// load a second copy of the plugin with a 1000 ceiling to exercise the cost
-// settings, then restore the real env module. Depth cases run against the
-// production plugin
-const realEnv = { ...(await import("lib/config/env.config")) };
-
-mock.module("lib/config/env.config", () => ({
-  ...realEnv,
-  GRAPHQL_MAX_COMPLEXITY_COST: "1000",
-}));
-
-const { default: costLimitedArmor }: typeof import("./armor.plugin") =
-  await import(`./armor.plugin?${"cost-limited"}`);
-
-mock.module("lib/config/env.config", () => realEnv);
-
+// exercise the cost settings under a 1000 limit; depth cases run against the
+// shipped plugin
 const costLimitedYoga = createYoga({
   schema,
-  plugins: costLimitedArmor,
+  plugins: createArmorPlugins("1000"),
   maskedErrors: false,
 });
 
@@ -127,5 +117,47 @@ describe("armor depth limit", () => {
     const errors = await errorsFor(yoga, deepFragments(10));
 
     expect(errors.some((m) => m.includes("Query depth limit"))).toBe(true);
+  });
+});
+
+describe("armor default cost limit", () => {
+  /**
+   * Fragment fan-out: a handful of tokens whose real (flattened) cost is
+   * ~24300, over any configured limit
+   */
+  const fanOut = [
+    "query FanOut { ...B1 }",
+    ...Array.from(
+      { length: 5 },
+      (_, i) => `fragment B${i + 1} on Query { ${`...B${i + 2} `.repeat(4)}}`,
+    ),
+    "fragment B6 on Query { __typename }",
+  ].join("\n");
+
+  const unsetYoga = createYoga({
+    schema,
+    plugins: createArmorPlugins(undefined),
+    maskedErrors: false,
+  });
+
+  it("falls back to the default for an unset or malformed value", () => {
+    for (const raw of [undefined, "", " ", "abc", "0", "-5", "NaN"])
+      expect(resolveMaxCost(raw)).toBe(DEFAULT_MAX_COST);
+  });
+
+  it("uses a configured positive limit", () => {
+    expect(resolveMaxCost("2500")).toBe(2500);
+  });
+
+  it("still rejects an over-limit query when the limit is unset", async () => {
+    const errors = await errorsFor(unsetYoga, fanOut);
+
+    expect(errors.some((m) => /cost limit of 1000 exceeded/i.test(m))).toBe(
+      true,
+    );
+  });
+
+  it("still accepts an ordinary query when the limit is unset", async () => {
+    expect(await errorsFor(unsetYoga, inlineLevels(3))).toEqual([]);
   });
 });
