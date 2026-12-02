@@ -20,6 +20,7 @@ const schema = createSchema({
       g: String
       h: String
       child: Node
+      children(first: Int): [Node]
     }
 
     type Query {
@@ -122,16 +123,16 @@ describe("armor depth limit", () => {
 
 describe("armor default cost limit", () => {
   /**
-   * Fragment fan-out: a handful of tokens whose real (flattened) cost is
-   * ~24300, over any configured limit
+   * Fragment fan-out: a handful of tokens that flatten to thousands of copies
+   * of a list of 100 rows, over the default limit
    */
   const fanOut = [
     "query FanOut { ...B1 }",
     ...Array.from(
-      { length: 5 },
+      { length: 7 },
       (_, i) => `fragment B${i + 1} on Query { ${`...B${i + 2} `.repeat(4)}}`,
     ),
-    "fragment B6 on Query { __typename }",
+    "fragment B8 on Query { node { children { a } } }",
   ].join("\n");
 
   const unsetYoga = createYoga({
@@ -152,7 +153,7 @@ describe("armor default cost limit", () => {
   it("still rejects an over-limit query when the limit is unset", async () => {
     const errors = await errorsFor(unsetYoga, fanOut);
 
-    expect(errors.some((m) => /cost limit of 1000 exceeded/i.test(m))).toBe(
+    expect(errors.some((m) => /cost limit of 21000 exceeded/i.test(m))).toBe(
       true,
     );
   });

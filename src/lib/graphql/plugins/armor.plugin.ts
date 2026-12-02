@@ -1,16 +1,17 @@
 import { EnvelopArmor } from "@escape.tech/graphql-armor";
+import { createQueryLimitsPlugin } from "@omnidotdev/providers/graphql";
 
 import { GRAPHQL_MAX_COMPLEXITY_COST, isProdEnv } from "lib/config/env.config";
 
 /**
- * Query cost limit used when GRAPHQL_MAX_COMPLEXITY_COST is unset or not a
- * positive number. An unset or malformed value must never disable the limit
- * (`+undefined` is NaN, and no cost exceeds NaN), so the limit fails closed to
- * this. manifold-app's most expensive operation (`Repository`) prices at ~280,
- * and its CI test (src/lib/graphql/queryCost.test.ts there) holds every
- * operation to this limit
+ * Cost limit used when GRAPHQL_MAX_COMPLEXITY_COST is unset or malformed, so
+ * the limit fails closed instead of letting every query through. Lists are
+ * priced at the rows they read (`first`/`last`, or the default page size of 100
+ * when left out). This sits 25% over the costliest operation manifold-api's
+ * clients send at full pages (RepositoryTags, ~16,094). Three nested lists of
+ * 100 are refused
  */
-export const DEFAULT_MAX_COST = 1000;
+export const DEFAULT_MAX_COST = 21_000;
 
 /**
  * Resolve the query cost limit from the raw env value, falling back to
@@ -27,8 +28,8 @@ export const resolveMaxCost = (raw: string | undefined): number => {
  * raw env value
  * @see https://github.com/escape-technologies/graphql-armor
  */
-export const createArmorPlugins = (rawMaxCost: string | undefined) =>
-  new EnvelopArmor({
+export const createArmorPlugins = (rawMaxCost: string | undefined) => [
+  ...new EnvelopArmor({
     // https://escape.tech/graphql-armor/docs/plugins/block-field-suggestions
     blockFieldSuggestion: {
       enabled: isProdEnv,
@@ -43,22 +44,20 @@ export const createArmorPlugins = (rawMaxCost: string | undefined) =>
       // query inlined, which protects nothing since inlining sidesteps it
       flattenFragments: true,
     },
-    // https://escape.tech/graphql-armor/docs/plugins/cost-limit
+    // priced by the query limits plugin below instead, which reads `first`
+    // from the variables; armor's own cost limit counts a variable or omitted
+    // `first` as one row
     costLimit: {
-      enabled: true,
-      maxCost: resolveMaxCost(rawMaxCost),
-      objectCost: 2,
-      scalarCost: 1,
-      depthCostFactor: 1.5,
-      // Price a fragment spread as the fields it selects, at the depth they sit.
-      // Unflattened, every spread counts as one extra nesting level, so a
-      // selection written with fragments costs 1.5x per spread more than the
-      // identical selection inlined, a surcharge that protects nothing since
-      // inlining sidesteps it
-      flattenFragments: true,
-      ignoreIntrospection: true,
+      enabled: false,
     },
-  }).protect().plugins;
+  }).protect().plugins,
+  createQueryLimitsPlugin({
+    maxCost: resolveMaxCost(rawMaxCost),
+    objectCost: 2,
+    scalarCost: 1,
+    depthCostFactor: 1.5,
+  }),
+];
 
 const armorPlugin = createArmorPlugins(GRAPHQL_MAX_COMPLEXITY_COST);
 
