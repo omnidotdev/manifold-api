@@ -5,9 +5,14 @@ import { readFileSync } from "node:fs";
  * retention never deletes one a pod could need to pull again.
  *
  * Two sources:
- * - FractalService status: the deployed image plus every rollback candidate in
- *   its deployment history (the 2026-09-19 vortex-worker incident: a rollback
- *   digest had been pruned, so the rolled-to pod hit ErrImagePull)
+ * - FractalServices: the deployed image plus every rollback candidate in its
+ *   deployment history (the 2026-09-19 vortex-worker incident: a rollback
+ *   digest had been pruned, so the rolled-to pod hit ErrImagePull), and every
+ *   image a build arg names, since a Dockerfile can build `FROM` another
+ *   Fractal image passed in as an arg (the 2026-12-02 resonance-worker
+ *   incident: the engine image its build copies from was pruned, so the worker
+ *   could no longer build). A build-time image is in use for as long as a
+ *   service builds from it, even though no pod runs it
  * - every pod template and pod in the cluster: Deployments, their
  *   ReplicaSets (old revisions are rollback targets), StatefulSets,
  *   DaemonSets, Jobs, CronJobs, and the pods themselves (with the digest each
@@ -141,10 +146,32 @@ export const classifyImageRefs = (refs: Iterable<string>): InUseImages => {
 };
 
 type FractalServiceItem = {
+  spec?: { build?: { args?: Record<string, unknown> } };
   status?: {
-    currentImage?: string;
-    deploymentHistory?: { image?: string }[];
+    currentImage?: unknown;
+    deploymentHistory?: { image?: unknown }[];
   };
+};
+
+/**
+ * Every image ref a list of FractalServices names: the deployed image, each
+ * rollback candidate, and each build arg value. Build args also carry plain
+ * config (URLs, flags), which never parse as a registry ref and so protect
+ * nothing; a value that does look like one is kept, since over-protecting a
+ * tag only delays its pruning, while missing one breaks a build. Pure
+ */
+export const imageRefsFromFractalServices = (
+  items: FractalServiceItem[],
+): string[] => {
+  const refs: unknown[] = [];
+  for (const item of items) {
+    refs.push(item.status?.currentImage);
+    for (const entry of item.status?.deploymentHistory ?? []) {
+      refs.push(entry.image);
+    }
+    refs.push(...Object.values(item.spec?.build?.args ?? {}));
+  }
+  return refs.filter((ref): ref is string => typeof ref === "string");
 };
 
 /**
@@ -187,17 +214,9 @@ export const getInUseImages = async (): Promise<InUseImages | null> => {
   };
 
   try {
-    const services = await list<FractalServiceItem>(FRACTALSERVICES_PATH);
-    const refs: string[] = [];
-    for (const item of services) {
-      const status = item.status ?? {};
-      for (const ref of [
-        status.currentImage,
-        ...(status.deploymentHistory ?? []).map((entry) => entry.image),
-      ]) {
-        if (typeof ref === "string") refs.push(ref);
-      }
-    }
+    const refs = imageRefsFromFractalServices(
+      await list<FractalServiceItem>(FRACTALSERVICES_PATH),
+    );
     for (const path of WORKLOAD_PATHS) {
       refs.push(...imageRefsFromWorkloads(await list<WorkloadItem>(path)));
     }

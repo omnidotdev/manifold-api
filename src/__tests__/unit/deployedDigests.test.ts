@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   classifyImageRefs,
   digestFromImageRef,
+  imageRefsFromFractalServices,
   imageRefsFromWorkloads,
   isTagInUse,
   tagRefFromImageRef,
@@ -98,6 +99,70 @@ describe("imageRefsFromWorkloads", () => {
       "omni/init:bbb",
     ]);
     expect([...inUse.digests]).toEqual(["sha256:fff"]);
+  });
+});
+
+describe("imageRefsFromFractalServices", () => {
+  test("reads the deployed image, rollback history and build arg images", () => {
+    const refs = imageRefsFromFractalServices([
+      {
+        status: {
+          currentImage: "10.0.1.10:30501/omni/resonance-cli@sha256:cli",
+          deploymentHistory: [{ image: "10.0.1.10:30501/omni/app@sha256:old" }],
+        },
+      },
+      // a build that copies FROM another Fractal image passed as a build arg,
+      // which no pod runs, by digest and by tag
+      {
+        spec: {
+          build: {
+            args: {
+              CLI_IMAGE:
+                "manifold-api.fractal-manifold.svc.cluster.local:4000/omni/resonance-cli@sha256:pinned",
+              BASE_IMAGE: "10.0.1.10:30501/omni/base:abc123",
+              VITE_BASE_URL: "https://example.com",
+              FORCE_REBUILD: "1775939128",
+            },
+          },
+        },
+      },
+      {},
+    ]);
+    const inUse = classifyImageRefs(refs);
+    expect([...inUse.digests].sort()).toEqual([
+      "sha256:cli",
+      "sha256:old",
+      "sha256:pinned",
+    ]);
+    // plain config values in build args never parse as an image ref
+    expect([...inUse.tagRefs]).toEqual(["omni/base:abc123"]);
+  });
+
+  test("protects a build-time image no pod runs", () => {
+    const inUse = classifyImageRefs(
+      imageRefsFromFractalServices([
+        {
+          spec: {
+            build: {
+              args: {
+                CLI_IMAGE: "10.0.1.10:30501/omni/resonance-cli@sha256:pinned",
+              },
+            },
+          },
+        },
+      ]),
+    );
+    expect(
+      isTagInUse(
+        {
+          digest: "sha256:pinned",
+          namespace: "omni",
+          repository: "resonance-cli",
+          name: "c0ffee",
+        },
+        inUse,
+      ),
+    ).toBe(true);
   });
 });
 
