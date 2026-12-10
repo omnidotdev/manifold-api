@@ -1,5 +1,11 @@
 # @omnidotdev/manifold-api
 
+## 0.2.0
+
+### Minor Changes
+
+- [#81](https://github.com/omnidotdev/manifold-api/pull/81) [`1878ed8`](https://github.com/omnidotdev/manifold-api/commit/1878ed816d46c9ed10025daceabe266ebb7f3916) Thanks [@coopbri](https://github.com/coopbri)! - Reopen the federation admin routes (`/admin/federation/*`) to Omni staff. A caller needs a verified Gatekeeper access token whose user is on the Omni staff list in Warden. Set `AUTHZ_SERVICE_KEY` (with `AUTHZ_API_URL`) to enable them; without it they keep refusing every request. Optionally set `AUTH_AUDIENCE` to accept JWT access tokens minted for this API. Manual vetting decisions now record the staff member's id instead of `admin`
+
 ## 0.1.0
 
 ### Minor Changes
