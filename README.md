@@ -50,6 +50,8 @@ See `.env.local.template` for all available configuration options with descripti
 | `BLOB_STORAGE_BACKEND` | `fs` | Storage backend (`fs` or `s3`) |
 | `BLOB_STORAGE_DIR` | `.blobs` | Filesystem storage directory |
 | `FEDERATION_ENABLED` | `false` | Enable federation proxy |
+| `AUTHZ_SERVICE_KEY` | unset | Warden service key; with `AUTHZ_API_URL`, opens the `/admin/federation` routes to Omni staff (unset, they refuse every request) |
+| `AUTH_AUDIENCE` | unset | Audience a JWT access token must name to reach `/admin/federation` (unset, only opaque access tokens are accepted there) |
 | `REGISTRY_TOKEN_BROKERS` | `[]` | Platform identities that may provision namespaces under a prefix and mint short-lived read or single-repository write tokens for them, plus read tokens for exactly one of the platform repositories they list as shared (see `.env.local.template`) |
 
 ## Development

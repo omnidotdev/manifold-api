@@ -30,6 +30,18 @@ export const {
   BILLING_BASE_URL,
   /** Authorization PDP API URL */
   AUTHZ_API_URL,
+  /**
+   * Warden service key. Lets the federation admin routes check the Omni staff
+   * list (`platform:omni#staff`); unset, those routes refuse every request
+   */
+  AUTHZ_SERVICE_KEY,
+  /**
+   * Audience (RFC 8707 resource) a JWT access token must name to reach the
+   * federation admin routes, e.g. https://api.manifold.omni.dev. Unset, those
+   * routes accept only opaque access tokens, which Gatekeeper's userinfo
+   * verifies
+   */
+  AUTH_AUDIENCE,
   /** Enable authorization checks */
 
   /** Protect GraphQL routes (require authentication) */
@@ -252,6 +264,10 @@ if (!BILLING_BASE_URL)
   console.warn("BILLING_BASE_URL not set, billing disabled");
 if (!AUTHZ_API_URL)
   console.warn("AUTHZ_API_URL not set, authorization disabled");
+if (!AUTHZ_API_URL || !AUTHZ_SERVICE_KEY)
+  console.warn(
+    "AUTHZ_API_URL or AUTHZ_SERVICE_KEY not set, federation admin routes disabled (no staff list to check)",
+  );
 if (!FLAGS_API_HOST)
   console.warn("FLAGS_API_HOST not set, feature flags disabled");
 if (!VORTEX_API_URL)
