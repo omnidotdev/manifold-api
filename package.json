@@ -1,6 +1,6 @@
 {
   "name": "@omnidotdev/manifold-api",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Manifold API - universal artifact registry for containers, schemas, and WASM",
   "private": true,
   "license": "Apache-2.0",
