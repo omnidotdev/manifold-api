@@ -17,6 +17,7 @@ Universal artifact registry for containers, Cargo crates, schemas, and WASM modu
 | OCI Distribution v2 | `/v2/` | Container image push/pull |
 | Cargo Registry | `/cargo/:namespace/` | `cargo publish`, `cargo install` |
 | REST | `/api/` | API token management, the registry token broker (`/api/broker/tokens`) |
+| MCP Registry | `/mcp/:namespace/` | MCP server discovery (registry API `v0.1`, also `v0`) |
 
 ## Quick Start
 
@@ -52,6 +53,9 @@ See `.env.local.template` for all available configuration options with descripti
 | `FEDERATION_ENABLED` | `false` | Enable federation proxy |
 | `AUTHZ_SERVICE_KEY` | unset | Warden service key; with `AUTHZ_API_URL`, opens the `/admin/federation` routes to Omni staff (unset, they refuse every request) |
 | `AUTH_AUDIENCE` | unset | Audience a JWT access token must name to reach `/admin/federation` (unset, only opaque access tokens are accepted there) |
+| `MCP_CATALOG_URL` | `https://api.omni.dev/graphql` | Omni catalog GraphQL endpoint whose public MCP servers back the `MCP_CATALOG_NAMESPACE` registry (empty disables it) |
+| `MCP_CATALOG_NAMESPACE` | `omni` | Namespace the catalog's MCP servers are served under |
+| `MCP_CATALOG_TTL_MS` | `300000` | How long a catalog snapshot is served before refetching |
 | `REGISTRY_TOKEN_BROKERS` | `[]` | Platform identities that may provision namespaces under a prefix and mint short-lived read or single-repository write tokens for them, plus read tokens for exactly one of the platform repositories they list as shared (see `.env.local.template`) |
 
 ## Development
@@ -89,6 +93,20 @@ token = "mf_..."
 cargo publish --registry manifold
 cargo add --registry manifold <crate>
 ```
+
+## MCP Registry
+
+Each namespace is its own [MCP Registry](https://github.com/modelcontextprotocol/registry), read through the standard registry API, so any MCP client that browses a registry can point at `https://<host>/mcp/<namespace>`:
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /mcp/:namespace/v0.1/servers` | List servers (`cursor`, `limit`, `search`, `updated_since`, `version`) |
+| `GET /mcp/:namespace/v0.1/servers/{serverName}/versions` | List a server's versions |
+| `GET /mcp/:namespace/v0.1/servers/{serverName}/versions/{version}` | Read one version (`latest` for the current one) |
+
+Server names carry a slash (`dev.omni/fractal`); send it URL-encoded (`dev.omni%2Ffractal`) or as is. The same routes are served under `v0`.
+
+The `omni` namespace is a read-through view of the Omni catalog's public MCP servers (`MCP_CATALOG_URL`): the catalog stays the only copy, so a server listed or retired there shows up here within `MCP_CATALOG_TTL_MS`. Package versions are resolved from npm, and when the catalog is unreachable the last snapshot keeps being served.
 
 ## License
 

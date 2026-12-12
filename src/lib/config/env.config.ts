@@ -128,6 +128,16 @@ export const {
   FEDERATION_AUTO_APPROVE = "true",
   /** Federation sync interval in ms (default 21600000 / 6h) */
   FEDERATION_SYNC_INTERVAL_MS = "21600000",
+  /**
+   * Omni catalog GraphQL endpoint whose public MCP servers back the
+   * `MCP_CATALOG_NAMESPACE` registry (`/mcp/<namespace>/v0.1/servers`). Set it
+   * empty to turn that registry off
+   */
+  MCP_CATALOG_URL = "https://api.omni.dev/graphql",
+  /** Namespace the catalog's MCP servers are served under (default "omni") */
+  MCP_CATALOG_NAMESPACE = "omni",
+  /** How long a catalog snapshot is served before refetching, in ms (default 5m) */
+  MCP_CATALOG_TTL_MS = "300000",
   /** JSON array of declarative OIDC trusted-publisher bindings (set by Pulumi) */
   OIDC_TRUSTED_PUBLISHERS = "[]",
   /**
