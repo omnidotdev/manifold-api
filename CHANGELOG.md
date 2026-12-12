@@ -1,5 +1,17 @@
 # @omnidotdev/manifold-api
 
+## 0.3.0
+
+### Minor Changes
+
+- [#85](https://github.com/omnidotdev/manifold-api/pull/85) [`9b4d14c`](https://github.com/omnidotdev/manifold-api/commit/9b4d14c0b6be99098dbbb7f8e8b22ab0dd250bcb) Thanks [@coopbri](https://github.com/coopbri)! - Serve Omni's MCP servers through a standard MCP Registry at `/mcp/omni`
+
+  Manifold now speaks the MCP Registry read API (`v0.1`, also `v0`): `GET /mcp/<namespace>/v0.1/servers` lists servers with cursor paging, name search, `updated_since` and `version` filters, and `/servers/{name}/versions[/{version|latest}]` reads one server, so any MCP client that browses a registry can add Manifold by URL. The `omni` namespace lists Omni's public MCP servers straight from the product catalog, with each package's published version and the sign-in each server expects. Set `MCP_CATALOG_URL` empty to turn it off on a self-hosted instance.
+
+### Patch Changes
+
+- [#83](https://github.com/omnidotdev/manifold-api/pull/83) [`5a0d31d`](https://github.com/omnidotdev/manifold-api/commit/5a0d31de4b5595a4ea643076f930aef5dd6c901e) Thanks [@coopbri](https://github.com/coopbri)! - The production build keeps the optional better-auth peer of `@omnidotdev/providers` external, so the server builds again after the providers upgrade
+
 ## 0.2.0
 
 ### Minor Changes
