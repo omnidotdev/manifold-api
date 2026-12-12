@@ -49,6 +49,7 @@ import {
   startTagRetention,
   startVulnerabilityScans,
 } from "lib/jobs";
+import mcpRegistryRouter from "lib/mcp/router";
 import { clientRateLimitKey } from "lib/middleware/clientKey";
 import npmRouter from "lib/npm/router";
 import { ociRouter } from "lib/oci";
@@ -221,6 +222,8 @@ const app = new Elysia({
   .use(schemasRouter)
   // WASM registry API
   .use(wasmRouter)
+  // MCP Registry read API (/mcp/:namespace/v0.1/servers)
+  .use(mcpRegistryRouter)
   // Outbound webhook management API
   .use(webhooksRouter)
   // OCI Distribution API v2
