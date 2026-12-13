@@ -172,8 +172,14 @@ const RESOLVERS: Record<string, TargetResolver> = {
   deleteApiToken: (db, input) => orgOfApiToken(db, input.rowId as string),
 };
 
-/** Mutations whose patch may rename a namespace */
-const RENAME_MUTATIONS = new Set(["updateNamespace", "updateNamespaceByName"]);
+/**
+ * Mutations that update a namespace in place. Their patch may rename the
+ * namespace, but never move it to another organization
+ */
+const NAMESPACE_UPDATE_MUTATIONS = new Set([
+  "updateNamespace",
+  "updateNamespaceByName",
+]);
 
 /**
  * The current name of the namespace a rename mutation targets, or null when it
@@ -209,20 +215,13 @@ const ORG_REQUIRED_MUTATIONS = new Set(["createNamespace"]);
 /**
  * Ownership-moving patch fields. An update that repoints a row's owning parent
  * (a repository into another namespace, an artifact or tag onto another
- * repository, a namespace onto another organization) must land in an org the
- * caller also belongs to, or it would plant or transfer rows across tenants
+ * repository) must land in an org the caller also belongs to, or it would
+ * plant or transfer rows across tenants. A namespace's own organization is
+ * never patchable (see the namespace org guard below)
  */
 const PATCH_TARGETS: Record<string, TargetResolver> = {
   updateRepository: (db, input) =>
     orgOfNamespace(db, asRecord(input.patch).namespaceId as string),
-  updateNamespace: (_db, input) =>
-    Promise.resolve(
-      (asRecord(input.patch).organizationId as string | undefined) ?? null,
-    ),
-  updateNamespaceByName: (_db, input) =>
-    Promise.resolve(
-      (asRecord(input.patch).organizationId as string | undefined) ?? null,
-    ),
   updateArtifact: (db, input) =>
     orgOfRepository(db, asRecord(input.patch).repositoryId as string),
   updateTag: (db, input) =>
@@ -407,7 +406,7 @@ const createMutationScopePlugin = ({
       // A rename claims its new name just as a create does. A patch that
       // repeats the namespace's current name renames nothing, so a namespace
       // already holding a reserved name can still be edited
-      if (RENAME_MUTATIONS.has(name)) {
+      if (NAMESPACE_UPDATE_MUTATIONS.has(name)) {
         const newName = asRecord(input.patch).name;
         if (
           typeof newName === "string" &&
@@ -417,6 +416,19 @@ const createMutationScopePlugin = ({
           setResultAndStopExecution({ errors: [reservedName()] });
           return;
         }
+      }
+
+      // A namespace never changes organization. Moving one would carry its
+      // repositories, artifacts and tokens into another workspace, taking them
+      // out of the source org without the admin role a delete requires, and no
+      // product flow moves a namespace. The column is left out of the patch
+      // type; deny here too so the guard fails closed if it is ever exposed
+      if (
+        NAMESPACE_UPDATE_MUTATIONS.has(name) &&
+        asRecord(input.patch).organizationId !== undefined
+      ) {
+        setResultAndStopExecution({ errors: [forbidden()] });
+        return;
       }
 
       const targetOrg = await resolver(db, input);
@@ -438,11 +450,9 @@ const createMutationScopePlugin = ({
       const patchTarget = PATCH_TARGETS[name];
       if (patchTarget) {
         const patch = asRecord(input.patch);
-        const movesOwner = [
-          "namespaceId",
-          "organizationId",
-          "repositoryId",
-        ].some((key) => patch[key] !== undefined);
+        const movesOwner = ["namespaceId", "repositoryId"].some(
+          (key) => patch[key] !== undefined,
+        );
         if (movesOwner) {
           const newOrg = await patchTarget(db, input);
           if (!newOrg || !orgs.includes(newOrg)) {

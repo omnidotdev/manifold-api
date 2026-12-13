@@ -31,8 +31,10 @@ export const {
   /** Authorization PDP API URL */
   AUTHZ_API_URL,
   /**
-   * Warden service key. Lets the federation admin routes check the Omni staff
-   * list (`platform:omni#staff`); unset, those routes refuse every request
+   * Warden service key. Authenticates every Warden permission check (the
+   * admin role gates on namespace and repository deletion and token minting)
+   * and lets the federation admin routes check the Omni staff list
+   * (`platform:omni#staff`). Required whenever `AUTHZ_API_URL` is set
    */
   AUTHZ_SERVICE_KEY,
   /**
@@ -274,6 +276,10 @@ if (!BILLING_BASE_URL)
   console.warn("BILLING_BASE_URL not set, billing disabled");
 if (!AUTHZ_API_URL)
   console.warn("AUTHZ_API_URL not set, authorization disabled");
+if (AUTHZ_API_URL && !AUTHZ_SERVICE_KEY)
+  console.warn(
+    "AUTHZ_SERVICE_KEY not set, Warden permission checks will fail authentication and admin-gated actions will be denied",
+  );
 if (!AUTHZ_API_URL || !AUTHZ_SERVICE_KEY)
   console.warn(
     "AUTHZ_API_URL or AUTHZ_SERVICE_KEY not set, federation admin routes disabled (no staff list to check)",

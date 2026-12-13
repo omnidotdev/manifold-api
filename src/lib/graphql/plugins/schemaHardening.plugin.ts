@@ -17,6 +17,19 @@ const WRITABLE = {
 } as const;
 
 /**
+ * The namespace table: writable, but its owning organization is fixed at
+ * create. Repointing it would carry the namespace and every repository,
+ * artifact and token under it into another workspace, and no product flow
+ * moves a namespace, so the column is left out of the update patch
+ */
+const NAMESPACE = {
+  ...WRITABLE,
+  attribute: {
+    organization_id: { tags: { behavior: "-attribute:update" } },
+  },
+} as const;
+
+/**
  * Keep the generated GraphQL surface to what the dashboard uses.
  *
  * Registry protocols (OCI, npm, Cargo, PyPI) and trusted publishing read and
@@ -44,7 +57,7 @@ export const SchemaHardeningPlugin = jsonPgSmartTags(
         // In-flight upload bookkeeping, written by the registry upload paths
         upload_session: HIDDEN,
         // Tenant tables the dashboard creates, edits and deletes
-        namespace: WRITABLE,
+        namespace: NAMESPACE,
         repository: WRITABLE,
         artifact: WRITABLE,
         tag: WRITABLE,
