@@ -36,6 +36,9 @@
     "graphql:generate": "GRAPHILE_ENV=development bun run --env-file .env.local src/scripts/generateGraphqlSchema.ts",
     "prepare": "husky"
   },
+  "overrides": {
+    "graphql-yoga": "^5.24.6"
+  },
   "trustedDependencies": [
     "@biomejs/biome",
     "esbuild",
