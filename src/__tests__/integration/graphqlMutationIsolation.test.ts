@@ -540,6 +540,120 @@ describe("GraphQL mutation isolation (integrity)", () => {
     expect(row?.organizationId).toBe(ORG_B);
   });
 
+  describe("moving a namespace between organizations", () => {
+    /** A plain member of both orgs, with no admin/owner role in either */
+    const memberOfBoth: ContextObserver = {
+      id: "user-ab",
+      name: "AB User",
+      organizations: [ORG_A, ORG_B],
+    };
+
+    const UPDATE_NAMESPACE = /* GraphQL */ `
+      mutation ($input: UpdateNamespaceInput!) {
+        updateNamespace(input: $input) { namespace { rowId } }
+      }
+    `;
+
+    const UPDATE_NAMESPACE_BY_NAME = /* GraphQL */ `
+      mutation ($input: UpdateNamespaceByNameInput!) {
+        updateNamespaceByName(input: $input) { namespace { rowId } }
+      }
+    `;
+
+    const orgOf = async (namespaceId: string) => {
+      const [row] = await getTestDb()
+        .db.select({ organizationId: namespaceTable.organizationId })
+        .from(namespaceTable)
+        .where(eq(namespaceTable.id, namespaceId));
+      return row?.organizationId;
+    };
+
+    test("a non-admin member of both orgs cannot take a namespace and its repositories into another workspace", async () => {
+      const { nsA, repoAPrivate } = await seed();
+
+      // Warden denies admin/owner in both orgs: the caller is a plain member
+      const client = roleGatedClient(memberOfBoth, false);
+
+      const byId = await client.execute(UPDATE_NAMESPACE, {
+        input: { rowId: nsA.id, patch: { organizationId: ORG_B } },
+      });
+      const byName = await client.execute(UPDATE_NAMESPACE_BY_NAME, {
+        input: { name: nsA.name, patch: { organizationId: ORG_B } },
+      });
+
+      expect(byId.errors).toBeDefined();
+      expect(byName.errors).toBeDefined();
+      expect(await orgOf(nsA.id)).toBe(ORG_A);
+
+      // the repository still resolves to the source workspace
+      const [repo] = await getTestDb()
+        .db.select({ organizationId: namespaceTable.organizationId })
+        .from(repositoryTable)
+        .innerJoin(
+          namespaceTable,
+          eq(repositoryTable.namespaceId, namespaceTable.id),
+        )
+        .where(eq(repositoryTable.id, repoAPrivate.id));
+      expect(repo?.organizationId).toBe(ORG_A);
+    });
+
+    test("a member of both orgs cannot move a namespace on an ungated instance", async () => {
+      const { nsA } = await seed();
+
+      const result = await guardedClient(memberOfBoth).execute(
+        UPDATE_NAMESPACE,
+        { input: { rowId: nsA.id, patch: { organizationId: ORG_B } } },
+      );
+
+      expect(result.errors).toBeDefined();
+      expect(await orgOf(nsA.id)).toBe(ORG_A);
+    });
+
+    test("an admin of both orgs cannot move a namespace either (no product flow)", async () => {
+      const { nsA } = await seed();
+
+      const result = await roleGatedClient(memberOfBoth, true).execute(
+        UPDATE_NAMESPACE,
+        { input: { rowId: nsA.id, patch: { organizationId: ORG_B } } },
+      );
+
+      expect(result.errors).toBeDefined();
+      expect(await orgOf(nsA.id)).toBe(ORG_A);
+    });
+
+    test("the namespace patch does not accept an owning organization", async () => {
+      const result = await guardedClient(orgBMember).execute<{
+        __type: { inputFields: { name: string }[] };
+      }>(
+        /* GraphQL */ `
+          { __type(name: "NamespacePatch") { inputFields { name } } }
+        `,
+        {},
+      );
+
+      const fields = result.data?.__type.inputFields.map((f) => f.name);
+      expect(fields).toContain("description");
+      expect(fields).not.toContain("organizationId");
+    });
+
+    test("a member CAN still edit a namespace's description", async () => {
+      const { nsB } = await seed();
+
+      const result = await guardedClient(orgBMember).execute(
+        UPDATE_NAMESPACE,
+        { input: { rowId: nsB.id, patch: { description: "still editable" } } },
+      );
+
+      expect(result.errors).toBeUndefined();
+      const [row] = await getTestDb()
+        .db.select()
+        .from(namespaceTable)
+        .where(eq(namespaceTable.id, nsB.id));
+      expect(row?.description).toBe("still editable");
+      expect(row?.organizationId).toBe(ORG_B);
+    });
+  });
+
   test("CAN edit an own repository without moving it", async () => {
     const { nsB } = await seed();
     const repoB = await repositoryFactory.create(getTestDb().db, {

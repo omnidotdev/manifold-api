@@ -3268,7 +3268,6 @@ Represents an update to a `Namespace`. Fields that are set will be updated.
 """
 input NamespacePatch {
   rowId: UUID
-  organizationId: UUID
   name: String
   description: String
   createdAt: Datetime

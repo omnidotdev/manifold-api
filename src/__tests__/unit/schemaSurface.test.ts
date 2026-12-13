@@ -17,8 +17,9 @@ import type { SchemaSurfacePolicy } from "@omnidotdev/providers/graphql-surface"
  * Reads are filtered by OrgScopePlugin (public rows plus the caller's orgs).
  * Generated mutations exist only for the tables SchemaHardeningPlugin opts in,
  * and each is checked by the mutation scope guard: the target row's org must
- * be one of the caller's, an ownership-moving patch must land in one too, and
- * the `*ById` node-id variants have no resolver so they are always denied.
+ * be one of the caller's, an ownership-moving patch must land in one too, a
+ * namespace never changes organization, and the `*ById` node-id variants have
+ * no resolver so they are always denied.
  * Registry trust and catalog tables are not in the schema at all
  */
 const ORG_READ = "public rows or caller's orgs via OrgScopePlugin";
@@ -26,6 +27,8 @@ const ORG_WRITE = "caller is a member of the target org (mutationScope)";
 const ORG_ADMIN = "member + Warden admin/owner role (mutationScope)";
 const MOVE = "member of the row's org and of any patched-in parent's org";
 const DENIED = "always denied: node-id variant has no scope resolver";
+const NAMESPACE_EDIT =
+  "member of the namespace's org; its organization is never patchable";
 
 const read = (fields: string[]) =>
   Object.fromEntries(fields.map((field) => [field, ORG_READ]));
@@ -65,8 +68,8 @@ const POLICY: SchemaSurfacePolicy = {
   },
   Mutation: {
     createNamespace: `${ORG_WRITE}; org required, reserved names blocked`,
-    updateNamespace: MOVE,
-    updateNamespaceByName: MOVE,
+    updateNamespace: `${NAMESPACE_EDIT}; reserved names blocked`,
+    updateNamespaceByName: `${NAMESPACE_EDIT}; reserved names blocked`,
     deleteNamespace: ORG_ADMIN,
     deleteNamespaceByName: ORG_ADMIN,
     updateNamespaceById: DENIED,
