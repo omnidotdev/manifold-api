@@ -14,6 +14,7 @@ import {
 
 import {
   AUTHZ_API_URL,
+  AUTHZ_SERVICE_KEY,
   BILLING_BASE_URL,
   BILLING_SERVICE_API_KEY,
   FLAGS_API_HOST,
@@ -23,9 +24,27 @@ import {
 } from "lib/config/env.config";
 import { dispatchWebhooks } from "lib/webhooks/dispatch";
 
-export const authz = AUTHZ_API_URL
-  ? createAuthzProvider({ apiUrl: AUTHZ_API_URL, source: "manifold" })
-  : undefined;
+/**
+ * Build the Warden authz client, or none when no PDP URL is configured.
+ * Warden authenticates every permission check with the service key, so a
+ * client built without one is refused (401) on every call and the admin role
+ * gates it backs deny every caller
+ */
+export const createManifoldAuthz = ({
+  apiUrl,
+  serviceKey,
+}: {
+  apiUrl?: string;
+  serviceKey?: string;
+}) =>
+  apiUrl
+    ? createAuthzProvider({ apiUrl, serviceKey, source: "manifold" })
+    : undefined;
+
+export const authz = createManifoldAuthz({
+  apiUrl: AUTHZ_API_URL,
+  serviceKey: AUTHZ_SERVICE_KEY,
+});
 
 export const billing = BILLING_BASE_URL
   ? createBillingProvider({

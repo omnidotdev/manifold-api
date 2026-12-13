@@ -51,7 +51,7 @@ See `.env.local.template` for all available configuration options with descripti
 | `BLOB_STORAGE_BACKEND` | `fs` | Storage backend (`fs` or `s3`) |
 | `BLOB_STORAGE_DIR` | `.blobs` | Filesystem storage directory |
 | `FEDERATION_ENABLED` | `false` | Enable federation proxy |
-| `AUTHZ_SERVICE_KEY` | unset | Warden service key; with `AUTHZ_API_URL`, opens the `/admin/federation` routes to Omni staff (unset, they refuse every request) |
+| `AUTHZ_SERVICE_KEY` | unset | Warden service key, required whenever `AUTHZ_API_URL` is set: it authenticates every Warden permission check (unset, namespace and repository deletion and token minting are always denied), and opens the `/admin/federation` routes to Omni staff (unset, they refuse every request) |
 | `AUTH_AUDIENCE` | unset | Audience a JWT access token must name to reach `/admin/federation` (unset, only opaque access tokens are accepted there) |
 | `MCP_CATALOG_URL` | `https://api.omni.dev/graphql` | Omni catalog GraphQL endpoint whose public MCP servers back the `MCP_CATALOG_NAMESPACE` registry (empty disables it) |
 | `MCP_CATALOG_NAMESPACE` | `omni` | Namespace the catalog's MCP servers are served under |
