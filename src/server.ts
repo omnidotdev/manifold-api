@@ -49,6 +49,7 @@ import {
   startTagRetention,
   startVulnerabilityScans,
 } from "lib/jobs";
+import { safeYogaLogger } from "lib/logging/logSafeError";
 import mcpRegistryRouter from "lib/mcp/router";
 import { clientRateLimitKey } from "lib/middleware/clientKey";
 import npmRouter from "lib/npm/router";
@@ -233,6 +234,9 @@ const app = new Elysia({
       schema,
       context: createGraphqlContext,
       graphiql: isDevEnv,
+      // Yoga logs the original of every error it masks, and a failed query's
+      // carries its parameters, so errors are logged safely
+      logging: safeYogaLogger,
       plugins: [
         ...armorPlugin,
         createAuthenticationPlugin(),

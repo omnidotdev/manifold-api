@@ -1,3 +1,5 @@
+import { logSafeError } from "lib/logging/logSafeError";
+
 /**
  * Federation proxy.
  * Intercepts requests for federated namespaces, checks cache,
@@ -180,7 +182,7 @@ const revalidateInBackground = (
   ).catch((err) => {
     console.error(
       `[federation] Background revalidation failed for ${slug}:`,
-      err,
+      logSafeError(err),
     );
   });
 };

@@ -1,3 +1,5 @@
+import { logSafeError } from "lib/logging/logSafeError";
+
 /**
  * Background sync job for federated sources.
  * Pre-populates cache with popular skills from upstream registries.
@@ -63,7 +65,7 @@ const syncFederatedSources = async (): Promise<number> => {
         } catch (err) {
           console.error(
             `[federation-sync] Failed to cache skill "${skill.slug}" from ${source.namespace}:`,
-            err,
+            logSafeError(err),
           );
         }
       }
@@ -76,7 +78,7 @@ const syncFederatedSources = async (): Promise<number> => {
     } catch (err) {
       console.error(
         `[federation-sync] Failed to sync source ${source.namespace}:`,
-        err,
+        logSafeError(err),
       );
     }
   }
@@ -101,7 +103,7 @@ const startFederationSync = (
         console.log(`[federation-sync] Completed: ${count} skill(s) synced`);
       }
     } catch (err) {
-      console.error("[federation-sync] Sync run failed:", err);
+      console.error("[federation-sync] Sync run failed:", logSafeError(err));
     }
   };
 

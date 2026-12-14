@@ -1,3 +1,5 @@
+import { logSafeError } from "lib/logging/logSafeError";
+
 /**
  * @file Short-lived read tokens the scan worker pulls each image with.
  *
@@ -65,7 +67,7 @@ export const withScanToken = async <T>(
       .set({ isActive: false, updatedAt: new Date().toISOString() })
       .where(eq(apiTokenTable.id, token.id))
       .catch((err) =>
-        console.error("[scan] Failed to revoke scan token:", err),
+        console.error("[scan] Failed to revoke scan token:", logSafeError(err)),
       );
   }
 };
