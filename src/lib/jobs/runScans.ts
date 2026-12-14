@@ -8,6 +8,7 @@ import {
   repositoryTable,
   scanResultTable,
 } from "lib/db/schema";
+import { logSafeError } from "lib/logging/logSafeError";
 import { scanImage, scanImageRef, scanningEnabled } from "lib/scan";
 import { withScanToken } from "lib/scan/token";
 
@@ -124,7 +125,7 @@ export const startVulnerabilityScans = (
         if (!processed) break;
       }
     } catch (err) {
-      console.error("[scan] worker error:", err);
+      console.error("[scan] worker error:", logSafeError(err));
     }
   };
 

@@ -8,6 +8,7 @@ import {
   repositoryTable,
   tagTable,
 } from "lib/db/schema";
+import { logSafeError } from "lib/logging/logSafeError";
 import { getInUseImages, isTagInUse } from "./deployedDigests";
 
 /** Default prune interval: 6 hours */
@@ -105,7 +106,7 @@ const startTagRetention = (intervalMs: number = DEFAULT_INTERVAL_MS): Timer => {
         console.log(`[retention] Pruned ${pruned} old tag(s)`);
       }
     } catch (err) {
-      console.error("[retention] Failed to prune old tags:", err);
+      console.error("[retention] Failed to prune old tags:", logSafeError(err));
     }
   };
 

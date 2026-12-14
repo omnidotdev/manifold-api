@@ -1,3 +1,4 @@
+import { logSafeError } from "lib/logging/logSafeError";
 /**
  * IDP webhook handler for organization lifecycle events.
  *
@@ -120,7 +121,7 @@ export const createIdpWebhook = (secret: string | undefined) =>
         set.status = 200;
         return { received: true };
       } catch (err) {
-        console.error("Error processing IDP webhook:", err);
+        console.error("Error processing IDP webhook:", logSafeError(err));
         set.status = 500;
         return { error: "Internal Server Error" };
       }

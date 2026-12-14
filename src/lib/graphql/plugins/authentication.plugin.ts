@@ -10,6 +10,7 @@ import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
 import { dbPool } from "lib/db";
 import { apiTokenTable, namespaceTable } from "lib/db/schema";
+import { logSafeError } from "lib/logging/logSafeError";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { JWTPayload } from "jose";
@@ -214,7 +215,9 @@ const resolveFromApiToken = async (
     .set({ lastUsedAt: now })
     .where(eq(apiTokenTable.id, tokenRecord.id))
     .execute()
-    .catch((err) => console.error("[Auth] Failed to update lastUsedAt:", err));
+    .catch((err) =>
+      console.error("[Auth] Failed to update lastUsedAt:", logSafeError(err)),
+    );
 
   // A token's visibility org is its namespace's org, so a token reads the same
   // tenant data the org's members can (its finer scope is still enforced by the
@@ -325,7 +328,7 @@ const resolveUser: ResolveUserFn<ContextObserver, GraphQLContext> = async (
     if (err instanceof AuthenticationError) {
       console.error(`[Auth] ${err.code}: ${err.message}`);
     } else {
-      console.error("[Auth] Unexpected error:", err);
+      console.error("[Auth] Unexpected error:", logSafeError(err));
     }
 
     return null;

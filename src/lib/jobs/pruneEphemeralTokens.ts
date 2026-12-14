@@ -3,6 +3,7 @@ import { and, inArray, like, lt, or } from "drizzle-orm";
 import { PLATFORM_TOKEN_CREATOR_PREFIXES } from "lib/auth/platformTokens";
 import { dbPool } from "lib/db";
 import { apiTokenTable } from "lib/db/schema";
+import { logSafeError } from "lib/logging/logSafeError";
 
 /** Default prune interval: 6 hours */
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -75,7 +76,10 @@ export const startEphemeralTokenPrune = (
         console.log(`[tokens] Pruned ${pruned} expired platform token(s)`);
       }
     } catch (err) {
-      console.error("[tokens] Failed to prune expired platform tokens:", err);
+      console.error(
+        "[tokens] Failed to prune expired platform tokens:",
+        logSafeError(err),
+      );
     }
   };
 
