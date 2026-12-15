@@ -1,19 +1,15 @@
 import { useGenericAuth } from "@envelop/generic-auth";
 import { QueryClient } from "@tanstack/query-core";
-import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import ms from "ms";
 
+import { markTokenUsed, resolveActiveToken } from "lib/auth/activeToken";
 import { isPlatformToken } from "lib/auth/platformTokens";
-import { hashToken, isValidTokenFormat } from "lib/auth/token";
 import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
-import { dbPool } from "lib/db";
-import { apiTokenTable, namespaceTable } from "lib/db/schema";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { JWTPayload } from "jose";
-import type { TokenScope } from "lib/db/schema";
 import type {
   ContextObserver,
   GraphQLContext,
@@ -176,7 +172,9 @@ const validateClaims = (claims: UserInfoClaims): void => {
 };
 
 /**
- * Resolve user from API token.
+ * Resolve user from API token. The token must still be backed by its creator's
+ * role in the namespace's workspace (`resolveActiveToken`), and its scope is
+ * what that role allows.
  *
  * @param token - Plaintext token from Authorization header
  * @returns Token observer or null if invalid
@@ -184,23 +182,7 @@ const validateClaims = (claims: UserInfoClaims): void => {
 const resolveFromApiToken = async (
   token: string,
 ): Promise<TokenObserver | null> => {
-  if (!isValidTokenFormat(token)) return null;
-
-  const tokenHash = hashToken(token);
-  const now = new Date().toISOString();
-
-  const [tokenRecord] = await dbPool
-    .select()
-    .from(apiTokenTable)
-    .where(
-      and(
-        eq(apiTokenTable.tokenHash, tokenHash),
-        eq(apiTokenTable.isActive, true),
-        or(isNull(apiTokenTable.expiresAt), gt(apiTokenTable.expiresAt, now)),
-      ),
-    )
-    .limit(1);
-
+  const tokenRecord = await resolveActiveToken(token);
   if (!tokenRecord) return null;
 
   // A platform-minted registry token (a Fractal build's push token, a
@@ -208,31 +190,21 @@ const resolveFromApiToken = async (
   // here, the platform's own, and its holder is a tenant build: refuse it
   if (isPlatformToken(tokenRecord.createdBy)) return null;
 
-  // update last used timestamp (fire and forget)
-  dbPool
-    .update(apiTokenTable)
-    .set({ lastUsedAt: now })
-    .where(eq(apiTokenTable.id, tokenRecord.id))
-    .execute()
-    .catch((err) => console.error("[Auth] Failed to update lastUsedAt:", err));
+  markTokenUsed(tokenRecord.id);
 
   // A token's visibility org is its namespace's org, so a token reads the same
   // tenant data the org's members can (its finer scope is still enforced by the
   // scope-enforcement plugin)
-  const [namespace] = await dbPool
-    .select({ organizationId: namespaceTable.organizationId })
-    .from(namespaceTable)
-    .where(eq(namespaceTable.id, tokenRecord.namespaceId))
-    .limit(1);
-
   return {
     id: `token:${tokenRecord.id}`,
     name: tokenRecord.name,
-    organizations: namespace?.organizationId ? [namespace.organizationId] : [],
+    organizations: tokenRecord.organizationId
+      ? [tokenRecord.organizationId]
+      : [],
     isApiToken: true,
     tokenId: tokenRecord.id,
     tokenName: tokenRecord.name,
-    scope: tokenRecord.scope as TokenScope,
+    scope: tokenRecord.scope,
     namespaceId: tokenRecord.namespaceId,
     repositoryId: tokenRecord.repositoryId,
   };

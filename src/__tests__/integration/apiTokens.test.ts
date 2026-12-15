@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 
 import { authorizeTokenMint, createTokensApi } from "lib/api/tokens";
+import { generateApiToken } from "lib/auth/token";
 import { apiTokenTable } from "lib/db/schema";
 import { namespaceFactory, repositoryFactory } from "test/factories";
 import {
@@ -181,5 +182,164 @@ describe("authorizeTokenMint", () => {
         enforce: true,
       }),
     ).toEqual({ status: 403, error: "Not authorized for this namespace" });
+  });
+});
+
+/** Seed a token on `namespaceId` minted by `createdBy`; returns its id */
+const seedToken = async (namespaceId: string, createdBy: string) => {
+  const generated = generateApiToken();
+  const [row] = await getDb()
+    .insert(apiTokenTable)
+    .values({
+      name: `by ${createdBy}`,
+      tokenHash: generated.hash,
+      tokenPrefix: generated.prefix,
+      namespaceId,
+      scope: "write",
+      createdBy,
+    })
+    .returning({ id: apiTokenTable.id });
+  return row!.id;
+};
+
+const call = (
+  app: ReturnType<typeof createTokensApi>,
+  method: "GET" | "DELETE",
+  path: string,
+) =>
+  app.handle(
+    new Request(`http://localhost/api/tokens${path}`, {
+      method,
+      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+    }),
+  );
+
+const isActive = async (id: string) =>
+  (await getDb().select().from(apiTokenTable)).find((row) => row.id === id)
+    ?.isActive;
+
+describe("workspace owners and admins manage every workspace token", () => {
+  const OTHER_MEMBER = "22222222-2222-4222-8222-222222222222";
+  let teammateToken: string;
+  let foreignToken: string;
+  let ownToken: string;
+
+  beforeEach(async () => {
+    await getDb().execute(
+      sql`TRUNCATE TABLE api_token, repository, namespace CASCADE`,
+    );
+    const own = await namespaceFactory.create(getDb(), {
+      name: "own",
+      organizationId: ORG_A,
+    });
+    const other = await namespaceFactory.create(getDb(), {
+      name: "other",
+      organizationId: ORG_B,
+    });
+    teammateToken = await seedToken(own.id, OTHER_MEMBER);
+    ownToken = await seedToken(own.id, TEST_USER_ID);
+    foreignToken = await seedToken(other.id, OTHER_MEMBER);
+  });
+
+  afterEach(() => {
+    mswServer.resetHandlers();
+  });
+
+  test("an admin lists every token of the workspace, with who minted it", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(true) }),
+      "GET",
+      `?organizationId=${ORG_A}`,
+    );
+
+    expect(res.status).toBe(200);
+    const { tokens } = (await res.json()) as {
+      tokens: Array<{ id: string; createdBy: string; tokenHash?: string }>;
+    };
+    expect(tokens.map((token) => token.id).sort()).toEqual(
+      [teammateToken, ownToken].sort(),
+    );
+    expect(tokens.find((t) => t.id === teammateToken)?.createdBy).toBe(
+      OTHER_MEMBER,
+    );
+    expect(tokens.every((token) => token.tokenHash === undefined)).toBe(true);
+  });
+
+  test("a member who is not an admin cannot list the workspace's tokens", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(false) }),
+      "GET",
+      `?organizationId=${ORG_A}`,
+    );
+
+    expect(res.status).toBe(403);
+  });
+
+  test("an admin of one workspace cannot list another's tokens", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(true) }),
+      "GET",
+      `?organizationId=${ORG_B}`,
+    );
+
+    expect(res.status).toBe(403);
+  });
+
+  test("an admin revokes a token another member minted", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(true) }),
+      "DELETE",
+      `/${teammateToken}`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(await isActive(teammateToken)).toBe(false);
+  });
+
+  test("a member who is not an admin cannot revoke a teammate's token", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(false) }),
+      "DELETE",
+      `/${teammateToken}`,
+    );
+
+    expect(res.status).toBe(404);
+    expect(await isActive(teammateToken)).toBe(true);
+  });
+
+  test("anyone still revokes their own token", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(false) }),
+      "DELETE",
+      `/${ownToken}`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(await isActive(ownToken)).toBe(false);
+  });
+
+  test("an admin of one workspace cannot revoke another workspace's token", async () => {
+    mswServer.use(userInfoHandlerWithOrgs([ORG_A]));
+
+    const res = await call(
+      createTokensApi({ authz: authzAnswering(true) }),
+      "DELETE",
+      `/${foreignToken}`,
+    );
+
+    expect(res.status).toBe(404);
+    expect(await isActive(foreignToken)).toBe(true);
   });
 });

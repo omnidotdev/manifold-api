@@ -22,7 +22,10 @@ export const {
   CLAIMS_NAMESPACE = "https://manifold.omni.dev/@omni/claims",
   GRAPHQL_MAX_COMPLEXITY_COST,
   CORS_ALLOWED_ORIGINS,
-  /** Secret for verifying auth webhook signatures */
+  /**
+   * Secret Vortex signs Gatekeeper identity events with (`x-idp-signature`
+   * on POST /webhooks/idp). Unset, the webhook refuses every delivery
+   */
   AUTH_WEBHOOK_SECRET,
   /** Secret for verifying billing webhook signatures */
   BILLING_WEBHOOK_SECRET,
@@ -276,6 +279,14 @@ if (!BILLING_BASE_URL)
   console.warn("BILLING_BASE_URL not set, billing disabled");
 if (!AUTHZ_API_URL)
   console.warn("AUTHZ_API_URL not set, authorization disabled");
+if (!AUTHZ_API_URL)
+  console.warn(
+    "AUTHZ_API_URL not set, API token creator membership checks disabled",
+  );
+if (!AUTH_WEBHOOK_SECRET)
+  console.warn(
+    "AUTH_WEBHOOK_SECRET not set, identity webhooks (deactivating a removed member's API tokens) disabled",
+  );
 if (AUTHZ_API_URL && !AUTHZ_SERVICE_KEY)
   console.warn(
     "AUTHZ_SERVICE_KEY not set, Warden permission checks will fail authentication and admin-gated actions will be denied",

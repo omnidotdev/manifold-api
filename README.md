@@ -51,6 +51,8 @@ See `.env.local.template` for all available configuration options with descripti
 | `BLOB_STORAGE_BACKEND` | `fs` | Storage backend (`fs` or `s3`) |
 | `BLOB_STORAGE_DIR` | `.blobs` | Filesystem storage directory |
 | `FEDERATION_ENABLED` | `false` | Enable federation proxy |
+| `AUTHZ_API_URL` | unset | Warden URL. Backs the admin role gates and the check that holds every person's `mf_` token to its creator's current role in the namespace's workspace (unset, both are skipped) |
+| `AUTH_WEBHOOK_SECRET` | unset | Secret Vortex signs Gatekeeper identity events with, for `POST /webhooks/idp` (unset, the webhook refuses every delivery) |
 | `AUTHZ_SERVICE_KEY` | unset | Warden service key, required whenever `AUTHZ_API_URL` is set: it authenticates every Warden permission check (unset, namespace and repository deletion and token minting are always denied), and opens the `/admin/federation` routes to Omni staff (unset, they refuse every request) |
 | `AUTH_AUDIENCE` | unset | Audience a JWT access token must name to reach `/admin/federation` (unset, only opaque access tokens are accepted there) |
 | `MCP_CATALOG_URL` | `https://api.omni.dev/graphql` | Omni catalog GraphQL endpoint whose public MCP servers back the `MCP_CATALOG_NAMESPACE` registry (empty disables it) |
@@ -77,6 +79,26 @@ docker run -p 4000:4000 --env-file .env.production manifold-api
 ```
 
 Runs migrations automatically on startup via `bun run start`.
+
+## API Tokens
+
+An `mf_` token acts for the workspace that owns its namespace, so it lasts only as long as its creator's place in that workspace. On every use (the npm, Cargo, OCI, PyPI, WASM and schema registries, outbound webhook management, and GraphQL), Manifold asks Warden whether the person who minted the token still holds a role there: a member's role covers `read` and `write` tokens, and an admin's or owner's covers `admin` tokens too. A creator who has left the workspace leaves their tokens refused, and a demoted admin's `admin` token acts as `write`. Answers are cached for up to two minutes, and a Warden outage refuses the token. Tokens no person minted (the registry token broker's, the scanner's, OIDC trusted publishing's, and scripts') are not held to a membership, and neither is a token on a namespace that belongs to no workspace or an instance with `PROTECT_ROUTES` off or no Warden.
+
+When Vortex delivers Gatekeeper's events to `POST /webhooks/idp` (signed `x-idp-signature` with `AUTH_WEBHOOK_SECRET`), `member.removed` also deactivates the tokens the member minted for the workspace's namespaces before the removal (ordered by the event's own time, so a token minted after they rejoined survives a late delivery), and `member.role_changed` drops the cached answers so the next use re-checks the member.
+
+A workspace's owners and admins can list and revoke every token of its namespaces, whoever minted them:
+
+```bash
+# List (each token carries `createdBy`, the Gatekeeper id of who minted it)
+curl -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "https://api.manifold.omni.dev/api/tokens?organizationId=$WORKSPACE_ID"
+
+# Revoke
+curl -X DELETE -H "Authorization: Bearer $ACCESS_TOKEN" \
+  "https://api.manifold.omni.dev/api/tokens/$TOKEN_ID"
+```
+
+Everyone else lists (`GET /api/tokens`) and revokes only the tokens they minted.
 
 ## Cargo Registry
 

@@ -1,20 +1,40 @@
 /**
  * IDP webhook handler for organization lifecycle events.
  *
- * Handles events from the IDP when organizations are deleted.
- * Extend this handler to clean up org-scoped resources as needed.
+ * Handles workspace deletions, and member removals and role changes, which end
+ * or narrow what the member's `mf_` tokens may do in that workspace.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { Elysia, t } from "elysia";
 
+import { deactivateMemberTokens } from "lib/auth/memberTokens";
 import { AUTH_WEBHOOK_SECRET } from "lib/config/env.config";
+import { authz as defaultAuthz } from "lib/providers";
 
-interface IDPWebhookPayload {
+interface OrganizationDeletedPayload {
   eventType: "organization.deleted";
   organizationId: string;
   deletedAt: string;
+}
+
+interface MemberPayload {
+  eventType: "member.removed" | "member.role_changed";
+  organizationId?: unknown;
+  userId?: unknown;
+  /** When the event happened (the CloudEvent time Vortex delivers) */
+  timestamp?: unknown;
+}
+
+type IDPWebhookPayload = OrganizationDeletedPayload | MemberPayload;
+
+/** The slice of the authz provider a membership event touches */
+type CachedAuthz = Pick<NonNullable<typeof defaultAuthz>, "invalidateCache">;
+
+interface IdpWebhookDeps {
+  /** Warden client whose cached answers about the member are dropped */
+  authz?: CachedAuthz;
 }
 
 /**
@@ -48,7 +68,7 @@ const verifySignature = (
  * Extend this function to clean up org-scoped resources.
  */
 const handleOrganizationDeleted = async (
-  payload: IDPWebhookPayload,
+  payload: OrganizationDeletedPayload,
 ): Promise<void> => {
   const { organizationId, deletedAt } = payload;
 
@@ -67,6 +87,94 @@ const handleOrganizationDeleted = async (
   );
 };
 
+/** When an event says it happened, as ISO 8601, or null when it carries no readable time */
+const eventTime = (timestamp: unknown): string | null => {
+  const parsed =
+    typeof timestamp === "string" ? Date.parse(timestamp) : Number.NaN;
+  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+};
+
+/**
+ * Drop Warden's cached answers about one member of one workspace, so the next
+ * use of their tokens asks again (`creatorScopeCeiling`)
+ */
+const forgetMemberRoles = (
+  authz: CachedAuthz | undefined,
+  organizationId: string,
+  userId: string,
+): void => {
+  authz?.invalidateCache?.(`${userId}:organization:${organizationId}:`);
+};
+
+/**
+ * Handle member removal: deactivate the tokens the member minted for the
+ * workspace's namespaces before the removal. Ordered by the event's own time,
+ * so a removal replayed or delivered after the member rejoined leaves the
+ * tokens they minted since alone. Idempotent: a redelivery deactivates nothing
+ */
+const handleMemberRemoved = async (
+  organizationId: string,
+  userId: string,
+  timestamp: unknown,
+  authz: CachedAuthz | undefined,
+): Promise<void> => {
+  forgetMemberRoles(authz, organizationId, userId);
+
+  // Without a readable time, order the removal at receipt: that can only
+  // deactivate more, and the member can mint a new token if they are back
+  const stated = eventTime(timestamp);
+  if (!stated) {
+    console.warn(
+      "[IDP Webhook] member.removed without a readable time, ordered at receipt",
+    );
+  }
+  const removedAt = stated ?? new Date().toISOString();
+
+  const tokensDeactivated = await deactivateMemberTokens({
+    organizationId,
+    userId,
+    removedAt,
+  });
+
+  // biome-ignore lint/suspicious/noConsole: structured logging
+  console.log(
+    JSON.stringify({
+      type: "idp_webhook_processed",
+      event: "member.removed",
+      organizationId,
+      userId,
+      tokensDeactivated,
+      removedAt,
+      timestamp: new Date().toISOString(),
+    }),
+  );
+};
+
+/**
+ * Handle a member's role change. The event carries no roles, and a token's
+ * scope is held to its creator's current role on every use, so dropping the
+ * cached answers makes the next use re-check the member with Warden: a demoted
+ * admin's `admin` tokens act as `write` from then on
+ */
+const handleMemberRoleChanged = (
+  organizationId: string,
+  userId: string,
+  authz: CachedAuthz | undefined,
+): void => {
+  forgetMemberRoles(authz, organizationId, userId);
+
+  // biome-ignore lint/suspicious/noConsole: structured logging
+  console.log(
+    JSON.stringify({
+      type: "idp_webhook_processed",
+      event: "member.role_changed",
+      organizationId,
+      userId,
+      timestamp: new Date().toISOString(),
+    }),
+  );
+};
+
 /**
  * Build the IDP webhook receiver, parameterized by the signing secret so it
  * can be exercised with an injected secret in tests (the real
@@ -75,9 +183,12 @@ const handleOrganizationDeleted = async (
  *
  * This handler:
  * 1. Verifies HMAC-SHA256 signature
- * 2. Processes organization lifecycle events
+ * 2. Processes organization and membership lifecycle events
  */
-export const createIdpWebhook = (secret: string | undefined) =>
+export const createIdpWebhook = (
+  secret: string | undefined,
+  { authz = defaultAuthz }: IdpWebhookDeps = {},
+) =>
   new Elysia().post(
     "/idp",
     async ({ request, headers, set }) => {
@@ -113,6 +224,31 @@ export const createIdpWebhook = (secret: string | undefined) =>
           case "organization.deleted":
             await handleOrganizationDeleted(body);
             break;
+          case "member.removed":
+          case "member.role_changed": {
+            const { organizationId, userId } = body;
+            if (
+              typeof organizationId !== "string" ||
+              !organizationId ||
+              typeof userId !== "string" ||
+              !userId
+            ) {
+              set.status = 400;
+              return { error: "Missing organizationId or userId" };
+            }
+
+            if (body.eventType === "member.removed") {
+              await handleMemberRemoved(
+                organizationId,
+                userId,
+                body.timestamp,
+                authz,
+              );
+            } else {
+              handleMemberRoleChanged(organizationId, userId, authz);
+            }
+            break;
+          }
           default:
             console.warn(`Unknown IDP event type: ${eventType}`);
         }
