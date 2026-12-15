@@ -1,9 +1,7 @@
-import { and, eq } from "drizzle-orm";
-
+import { markTokenUsed, resolveActiveToken } from "lib/auth/activeToken";
 import { isPlatformToken } from "lib/auth/platformTokens";
-import { hashToken, isValidTokenFormat } from "lib/auth/token";
-import { dbPool } from "lib/db";
-import { apiTokenTable } from "lib/db/schema";
+
+import type { CreatorCheckDeps } from "lib/auth/activeToken";
 
 /**
  * Result of registry token authentication.
@@ -21,48 +19,33 @@ const stripBearer = (header: string): string =>
 /**
  * Authenticate a registry request using an `mf_` API token. Accepts the token
  * bare or with a `Bearer ` prefix, matching how CLIs and CI runners send it.
+ * The token must still be backed by its creator's role in the namespace's
+ * workspace (`resolveActiveToken`), and its scope is what that role allows.
  *
  * @param authHeader - Raw `Authorization` header value
+ * @param deps - Creator check overrides (tests)
  * @returns Auth result or null if invalid/missing
  */
 export const authenticateRegistryToken = async (
   authHeader: string | null,
+  deps?: CreatorCheckDeps,
 ): Promise<RegistryAuthResult | null> => {
   if (!authHeader) return null;
 
-  const token = stripBearer(authHeader);
-
-  if (!isValidTokenFormat(token)) return null;
-
-  const hash = hashToken(token);
-
-  const [row] = await dbPool
-    .select()
-    .from(apiTokenTable)
-    .where(
-      and(eq(apiTokenTable.tokenHash, hash), eq(apiTokenTable.isActive, true)),
-    )
-    .limit(1);
-
-  if (!row) return null;
+  const token = await resolveActiveToken(stripBearer(authHeader), deps);
+  if (!token) return null;
 
   // Platform-minted tokens are for the OCI registry only: a Fractal build's
   // push token here would publish any package of its namespace, or (webhooks)
   // act for the platform organization (lib/auth/platformTokens)
-  if (isPlatformToken(row.createdBy)) return null;
+  if (isPlatformToken(token.createdBy)) return null;
 
-  if (row.expiresAt && new Date(row.expiresAt) < new Date()) return null;
-
-  void dbPool
-    .update(apiTokenTable)
-    .set({ lastUsedAt: new Date().toISOString() })
-    .where(eq(apiTokenTable.id, row.id))
-    .catch(() => {});
+  markTokenUsed(token.id);
 
   return {
-    namespaceId: row.namespaceId,
-    repositoryId: row.repositoryId,
-    scope: row.scope,
+    namespaceId: token.namespaceId,
+    repositoryId: token.repositoryId,
+    scope: token.scope,
   };
 };
 
