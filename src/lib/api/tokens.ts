@@ -59,50 +59,83 @@ const resolveUserFromJwt = async (token: string): Promise<TokenUser | null> => {
 /** Why a token may not be minted, as an HTTP status and message */
 type MintRefusal = { status: 403; error: string };
 
+/** Workspace check overrides (tests) */
+interface WorkspaceCheckDeps {
+  authz?: AuthzCheck;
+  enforce?: boolean;
+}
+
+/**
+ * Whether `user` is an owner or admin of the workspace `organizationId`: a
+ * member by their session's claims and, when the authz provider (Warden) is
+ * configured, an admin or owner there. No workspace (null) belongs to no
+ * caller. An ungated single-owner instance (`PROTECT_ROUTES` off) has no
+ * workspace to isolate and skips the checks, as the GraphQL scope does. A
+ * Warden failure refuses
+ */
+const isWorkspaceAdmin = async (
+  user: TokenUser,
+  organizationId: string | null,
+  { authz = defaultAuthz, enforce = protectRoutes }: WorkspaceCheckDeps = {},
+): Promise<boolean> => {
+  if (!enforce) return true;
+  if (!organizationId || !user.organizations.includes(organizationId)) {
+    return false;
+  }
+  if (!authz) return true;
+
+  try {
+    return (
+      (await authz.checkPermission(
+        user.id,
+        "organization",
+        organizationId,
+        "admin",
+      )) ||
+      (await authz.checkPermission(
+        user.id,
+        "organization",
+        organizationId,
+        "owner",
+      ))
+    );
+  } catch (err) {
+    console.error(
+      "[Tokens] Workspace role check failed, refusing:",
+      err instanceof Error ? err.message : err,
+    );
+    return false;
+  }
+};
+
 /**
  * Whether `user` may mint a token for a namespace owned by `namespaceOrg`.
  *
  * A token acts for its namespace, so minting one is the same act as the
  * GraphQL `createApiToken` mutation and takes the same checks: the caller must
- * be a member of the namespace's organization and, when the authz provider
- * (Warden) is configured, an admin or owner of it. A namespace with no
- * organization belongs to no workspace and so to no caller. An ungated
- * single-owner instance (`PROTECT_ROUTES` off) has no workspace to isolate and
- * skips the checks, as the GraphQL scope does
+ * be an owner or admin of the namespace's workspace ({@link isWorkspaceAdmin})
  */
 export const authorizeTokenMint = async (
   user: TokenUser,
   namespaceOrg: string | null,
-  {
-    authz = defaultAuthz,
-    enforce = protectRoutes,
-  }: { authz?: AuthzCheck; enforce?: boolean } = {},
-): Promise<MintRefusal | null> => {
-  if (!enforce) return null;
+  deps: WorkspaceCheckDeps = {},
+): Promise<MintRefusal | null> =>
+  (await isWorkspaceAdmin(user, namespaceOrg, deps))
+    ? null
+    : { status: 403, error: "Not authorized for this namespace" };
 
-  const refused: MintRefusal = {
-    status: 403,
-    error: "Not authorized for this namespace",
-  };
-  if (!namespaceOrg || !user.organizations.includes(namespaceOrg)) {
-    return refused;
-  }
-  if (!authz) return null;
-
-  const admin =
-    (await authz.checkPermission(
-      user.id,
-      "organization",
-      namespaceOrg,
-      "admin",
-    )) ||
-    (await authz.checkPermission(
-      user.id,
-      "organization",
-      namespaceOrg,
-      "owner",
-    ));
-  return admin ? null : refused;
+/** Token columns a list returns (never the hash) */
+const TOKEN_LIST_COLUMNS = {
+  id: apiTokenTable.id,
+  name: apiTokenTable.name,
+  tokenPrefix: apiTokenTable.tokenPrefix,
+  namespaceId: apiTokenTable.namespaceId,
+  repositoryId: apiTokenTable.repositoryId,
+  scope: apiTokenTable.scope,
+  isActive: apiTokenTable.isActive,
+  lastUsedAt: apiTokenTable.lastUsedAt,
+  createdAt: apiTokenTable.createdAt,
+  expiresAt: apiTokenTable.expiresAt,
 };
 
 /**
@@ -243,77 +276,129 @@ export const createTokensApi = ({ authz }: { authz?: AuthzCheck } = {}) =>
         }),
       },
     )
-    // list user's tokens (without plaintext)
-    .get("/", async ({ headers, set }) => {
-      const authToken = extractBearerToken(headers.authorization ?? null);
-      if (!authToken || authToken.startsWith("mf_")) {
-        set.status = 401;
-        return { error: "User authentication required" };
-      }
+    // List the caller's own tokens (without plaintext), or, with
+    // `organizationId`, every token of that workspace for its owners and
+    // admins, so they can find and revoke a token whoever minted it
+    .get(
+      "/",
+      async ({ headers, query, set }) => {
+        const authToken = extractBearerToken(headers.authorization ?? null);
+        if (!authToken || authToken.startsWith("mf_")) {
+          set.status = 401;
+          return { error: "User authentication required" };
+        }
 
-      const user = await resolveUserFromJwt(authToken);
-      if (!user) {
-        set.status = 401;
-        return { error: "Invalid or expired JWT" };
-      }
+        const user = await resolveUserFromJwt(authToken);
+        if (!user) {
+          set.status = 401;
+          return { error: "Invalid or expired JWT" };
+        }
 
-      const tokens = await dbPool
-        .select({
-          id: apiTokenTable.id,
-          name: apiTokenTable.name,
-          tokenPrefix: apiTokenTable.tokenPrefix,
-          namespaceId: apiTokenTable.namespaceId,
-          repositoryId: apiTokenTable.repositoryId,
-          scope: apiTokenTable.scope,
-          isActive: apiTokenTable.isActive,
-          lastUsedAt: apiTokenTable.lastUsedAt,
-          createdAt: apiTokenTable.createdAt,
-          expiresAt: apiTokenTable.expiresAt,
-        })
-        .from(apiTokenTable)
-        .where(eq(apiTokenTable.createdBy, user.id));
+        const { organizationId } = query;
+        if (organizationId !== undefined) {
+          if (
+            !(await isWorkspaceAdmin(
+              user,
+              organizationId,
+              authz ? { authz } : {},
+            ))
+          ) {
+            set.status = 403;
+            return { error: "Not authorized for this workspace" };
+          }
 
-      return { tokens };
-    })
-    // revoke a token
-    .delete("/:id", async ({ params, headers, set }) => {
-      const authToken = extractBearerToken(headers.authorization ?? null);
-      if (!authToken || authToken.startsWith("mf_")) {
-        set.status = 401;
-        return { error: "User authentication required" };
-      }
+          const tokens = await dbPool
+            .select({
+              ...TOKEN_LIST_COLUMNS,
+              createdBy: apiTokenTable.createdBy,
+            })
+            .from(apiTokenTable)
+            .innerJoin(
+              namespaceTable,
+              eq(apiTokenTable.namespaceId, namespaceTable.id),
+            )
+            .where(eq(namespaceTable.organizationId, organizationId));
 
-      const user = await resolveUserFromJwt(authToken);
-      if (!user) {
-        set.status = 401;
-        return { error: "Invalid or expired JWT" };
-      }
+          return { tokens };
+        }
 
-      const [updated] = await dbPool
-        .update(apiTokenTable)
-        .set({
-          isActive: false,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(
-          and(
-            eq(apiTokenTable.id, params.id),
-            eq(apiTokenTable.createdBy, user.id),
-          ),
-        )
-        .returning({
-          id: apiTokenTable.id,
-          name: apiTokenTable.name,
-          isActive: apiTokenTable.isActive,
-        });
+        const tokens = await dbPool
+          .select(TOKEN_LIST_COLUMNS)
+          .from(apiTokenTable)
+          .where(eq(apiTokenTable.createdBy, user.id));
 
-      if (!updated) {
-        set.status = 404;
-        return { error: "Token not found or not owned by user" };
-      }
+        return { tokens };
+      },
+      {
+        query: t.Object({
+          organizationId: t.Optional(t.String({ format: "uuid" })),
+        }),
+      },
+    )
+    // Revoke a token: the caller's own, or any token of a workspace the
+    // caller is an owner or admin of
+    .delete(
+      "/:id",
+      async ({ params, headers, set }) => {
+        const authToken = extractBearerToken(headers.authorization ?? null);
+        if (!authToken || authToken.startsWith("mf_")) {
+          set.status = 401;
+          return { error: "User authentication required" };
+        }
 
-      return { token: updated, message: "Token revoked successfully" };
-    });
+        const user = await resolveUserFromJwt(authToken);
+        if (!user) {
+          set.status = 401;
+          return { error: "Invalid or expired JWT" };
+        }
+
+        const [target] = await dbPool
+          .select({
+            createdBy: apiTokenTable.createdBy,
+            organizationId: namespaceTable.organizationId,
+          })
+          .from(apiTokenTable)
+          .innerJoin(
+            namespaceTable,
+            eq(apiTokenTable.namespaceId, namespaceTable.id),
+          )
+          .where(eq(apiTokenTable.id, params.id));
+
+        const mayRevoke =
+          !!target &&
+          (target.createdBy === user.id ||
+            (await isWorkspaceAdmin(
+              user,
+              target.organizationId,
+              authz ? { authz } : {},
+            )));
+
+        // One answer for a token that does not exist and one the caller may
+        // not revoke, so the route does not reveal other workspaces' tokens
+        if (!mayRevoke) {
+          set.status = 404;
+          return { error: "Token not found or not revocable by user" };
+        }
+
+        const [updated] = await dbPool
+          .update(apiTokenTable)
+          .set({
+            isActive: false,
+            updatedAt: new Date().toISOString(),
+          })
+          .where(eq(apiTokenTable.id, params.id))
+          .returning({
+            id: apiTokenTable.id,
+            name: apiTokenTable.name,
+            isActive: apiTokenTable.isActive,
+          });
+
+        return { token: updated, message: "Token revoked successfully" };
+      },
+      {
+        params: t.Object({ id: t.String({ format: "uuid" }) }),
+      },
+    );
 
 const tokensApi = createTokensApi();
 
