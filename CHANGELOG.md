@@ -1,5 +1,19 @@
 # @omnidotdev/manifold-api
 
+## 0.3.1
+
+### Patch Changes
+
+- [#89](https://github.com/omnidotdev/manifold-api/pull/89) [`14ffa83`](https://github.com/omnidotdev/manifold-api/commit/14ffa8385ee8471cd9a7bd91b7c9cb1d20ea090f) Thanks [@coopbri](https://github.com/coopbri)! - Security: dependency update. The GraphQL server now runs GraphQL Yoga 5, the version the API is built and tested against, instead of an older copy with an unpatched dependency advisory. Errors for malformed or invalid GraphQL requests now include an error code (`extensions.code`)
+
+- [#87](https://github.com/omnidotdev/manifold-api/pull/87) [`5a476cd`](https://github.com/omnidotdev/manifold-api/commit/5a476cd6c43d688da695f73324cae89070678329) Thanks [@coopbri](https://github.com/coopbri)! - A namespace can no longer be moved to another workspace. Its owning workspace is set when it is created, so a member can no longer carry a namespace and its repositories out of a workspace they do not administer
+
+- [#91](https://github.com/omnidotdev/manifold-api/pull/91) [`6b9a4ab`](https://github.com/omnidotdev/manifold-api/commit/6b9a4ab68a6722b6e9d6e78f0fff89caf4c50adf) Thanks [@coopbri](https://github.com/coopbri)! - Stop API tokens from outliving their creator's place in the workspace. Every use of an `mf_` token now checks that the person who minted it is still a member of the namespace's workspace, with a role that covers what the token does: a member's tokens can read and write, and only an admin's or owner's tokens keep admin scope. A member who leaves loses every token they minted for the workspace, and a demoted admin's admin tokens act as write tokens. Removing a member also deactivates their tokens for that workspace once the identity provider's event arrives.
+
+- [#87](https://github.com/omnidotdev/manifold-api/pull/87) [`5a476cd`](https://github.com/omnidotdev/manifold-api/commit/5a476cd6c43d688da695f73324cae89070678329) Thanks [@coopbri](https://github.com/coopbri)! - Workspace admins can delete namespaces and repositories and create API tokens again. Manifold now authenticates its permission checks with its service key, which it previously left out, so every admin role check was refused
+
+- [#91](https://github.com/omnidotdev/manifold-api/pull/91) [`6b9a4ab`](https://github.com/omnidotdev/manifold-api/commit/6b9a4ab68a6722b6e9d6e78f0fff89caf4c50adf) Thanks [@coopbri](https://github.com/coopbri)! - Let workspace owners and admins list and revoke every API token of their workspace, not only the ones they minted: `GET /api/tokens?organizationId=<workspace>` lists them with who minted each, and `DELETE /api/tokens/<id>` revokes any of them.
+
 ## 0.3.0
 
 ### Minor Changes
