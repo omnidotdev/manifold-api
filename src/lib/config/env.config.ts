@@ -50,11 +50,17 @@ export const {
    */
   AUTH_AUDIENCE = "https://api.manifold.omni.dev,https://api.billing.omni.dev",
   /**
-   * `log` (default) accepts a JWT for another audience on GraphQL and the
-   * token routes and logs its `aud` and `azp`; `enforce` refuses it. The
-   * federation admin routes always enforce
+   * `log` (default when unset) accepts a JWT issued for another API on GraphQL
+   * and the token routes and logs one warning per audience and client;
+   * `enforce` refuses it. The federation admin routes always enforce
    */
   AUTH_AUDIENCE_MODE,
+  /**
+   * First-party OAuth client ids (comma-separated) whose opaque access tokens
+   * the federation admin routes accept. Unset accepts an opaque token from any
+   * client there. GraphQL and the token routes refuse opaque tokens either way
+   */
+  AUTH_CLIENT_IDS,
   /** Enable authorization checks */
 
   /** Protect GraphQL routes (require authentication) */

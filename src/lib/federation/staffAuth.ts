@@ -14,12 +14,15 @@ import {
 } from "@omnidotdev/providers/auth";
 import { createStaffGate } from "@omnidotdev/providers/authz";
 
-import { parseAudiences } from "lib/auth/accessToken";
+import {
+  GATEKEEPER_AUDIENCES,
+  GATEKEEPER_JWKS_URL,
+} from "lib/auth/gatekeeperToken";
 import {
   AUTHZ_API_URL,
   AUTHZ_SERVICE_KEY,
-  AUTH_AUDIENCE,
   AUTH_BASE_URL,
+  AUTH_CLIENT_IDS,
 } from "lib/config/env.config";
 
 import type { AccessTokenVerifier } from "@omnidotdev/providers/auth";
@@ -113,11 +116,15 @@ export const authorizeFederationStaff = async (
  * instead of failing the whole service's boot
  */
 export const liveFederationStaffAuth: FederationStaffAuth = {
+  // Always enforces. Unlike GraphQL it keeps opaque access tokens (verified
+  // through userinfo), bound to `AUTH_CLIENT_IDS` when that is set
   verifier: createAccessTokenVerifier({
     authBaseUrl: AUTH_BASE_URL,
     // The same key set the GraphQL authentication plugin verifies against
-    jwksUrl: `${AUTH_BASE_URL.replace(/\/+$/, "")}/.well-known/jwks.json`,
-    audience: parseAudiences(AUTH_AUDIENCE),
+    jwksUrl: GATEKEEPER_JWKS_URL,
+    audience: GATEKEEPER_AUDIENCES,
+    clientIds: AUTH_CLIENT_IDS,
+    mode: "enforce",
   }),
   staffGate:
     AUTHZ_API_URL?.trim() && AUTHZ_SERVICE_KEY?.trim()

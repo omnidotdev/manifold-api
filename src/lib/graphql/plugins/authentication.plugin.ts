@@ -1,7 +1,7 @@
 import { useGenericAuth } from "@envelop/generic-auth";
+import { AuthenticationError } from "@omnidotdev/providers/auth";
 import ms from "ms";
 
-import { AuthenticationError } from "lib/auth/accessToken";
 import { markTokenUsed, resolveActiveToken } from "lib/auth/activeToken";
 import { verifyGatekeeperToken } from "lib/auth/gatekeeperToken";
 import { isPlatformToken } from "lib/auth/platformTokens";
@@ -9,6 +9,7 @@ import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { JWTPayload } from "jose";
+import type { GatekeeperTokenCheck } from "lib/auth/gatekeeperToken";
 import type {
   ContextObserver,
   GraphQLContext,
@@ -141,78 +142,82 @@ const resolveFromApiToken = async (
  * Validate user session and resolve user if successful.
  * @see https://the-guild.dev/graphql/envelop/plugins/use-generic-auth#getting-started
  */
-const resolveUser: ResolveUserFn<ContextObserver, GraphQLContext> = async (
-  ctx,
-) => {
-  try {
-    const accessToken = ctx.request.headers
-      .get("authorization")
-      ?.split("Bearer ")[1];
+const createResolveUser =
+  (
+    verifyToken: GatekeeperTokenCheck,
+  ): ResolveUserFn<ContextObserver, GraphQLContext> =>
+  async (ctx) => {
+    try {
+      const accessToken = ctx.request.headers
+        .get("authorization")
+        ?.split("Bearer ")[1];
 
-    if (!accessToken) {
-      if (process.env.PROTECT_ROUTES !== "true") return null;
+      if (!accessToken) {
+        if (process.env.PROTECT_ROUTES !== "true") return null;
 
-      throw new AuthenticationError(
-        "Invalid or missing access token",
-        "MISSING_TOKEN",
-      );
-    }
-
-    // check if this is an API token (starts with mf_)
-    if (accessToken.startsWith("mf_")) {
-      const tokenObserver = await resolveFromApiToken(accessToken);
-      if (!tokenObserver) {
         throw new AuthenticationError(
-          "Invalid or expired API token",
-          "INVALID_API_TOKEN",
+          "Invalid or missing access token",
+          "MISSING_TOKEN",
         );
       }
-      return tokenObserver;
+
+      // check if this is an API token (starts with mf_)
+      if (accessToken.startsWith("mf_")) {
+        const tokenObserver = await resolveFromApiToken(accessToken);
+        if (!tokenObserver) {
+          throw new AuthenticationError(
+            "Invalid or expired API token",
+            "INVALID_API_TOKEN",
+          );
+        }
+        return tokenObserver;
+      }
+
+      // Verify the Gatekeeper access token (signature, issuer, an audience this
+      // API accepts, access token not ID token) and read the full claims (org
+      // membership, profile) from userinfo, rechecked every 30 seconds
+      const { claims, jwt } = await verifyToken(accessToken);
+
+      // Opaque tokens are refused above, so a verified token always has a payload
+      if (!jwt) {
+        throw new AuthenticationError(
+          "Only JWT access tokens are accepted",
+          "INVALID_TOKEN",
+        );
+      }
+
+      // validate time-based claims from verified payload
+      validateClaims(jwt);
+
+      // return observer from claims (no local user table)
+      return {
+        id: claims.sub,
+        name: claims.name ?? claims.preferred_username,
+        email: claims.email,
+        organizations: orgIdsFromClaims(claims),
+      };
+    } catch (err) {
+      if (err instanceof AuthenticationError) {
+        console.error(`[Auth] ${err.code}: ${err.message}`);
+      } else {
+        console.error("[Auth] Unexpected error:", err);
+      }
+
+      return null;
     }
-
-    // Verify the Gatekeeper access token (signature, issuer, an audience this
-    // API accepts, access token not ID token) and read the full claims (org
-    // membership, profile) from userinfo, rechecked every 30 seconds
-    const { claims, jwt } = await verifyGatekeeperToken(accessToken);
-
-    // Opaque tokens are refused above, so a verified token always has a payload
-    if (!jwt) {
-      throw new AuthenticationError(
-        "Only JWT access tokens are accepted",
-        "INVALID_TOKEN",
-      );
-    }
-
-    // validate time-based claims from verified payload
-    validateClaims(jwt);
-
-    // return observer from claims (no local user table)
-    return {
-      id: claims.sub,
-      name: claims.name ?? claims.preferred_username,
-      email: claims.email,
-      organizations: orgIdsFromClaims(claims),
-    };
-  } catch (err) {
-    if (err instanceof AuthenticationError) {
-      console.error(`[Auth] ${err.code}: ${err.message}`);
-    } else {
-      console.error("[Auth] Unexpected error:", err);
-    }
-
-    return null;
-  }
-};
+  };
 
 /**
  * Create authentication plugin.
  * Factory function to ensure mode is evaluated at runtime, not module load time.
  * @see https://the-guild.dev/graphql/envelop/plugins/use-generic-auth
  */
-const createAuthenticationPlugin = () =>
+const createAuthenticationPlugin = (
+  verifyToken: GatekeeperTokenCheck = verifyGatekeeperToken,
+) =>
   useGenericAuth({
     contextFieldName: "observer",
-    resolveUserFn: resolveUser,
+    resolveUserFn: createResolveUser(verifyToken),
     mode:
       process.env.PROTECT_ROUTES === "true" ? "protect-all" : "resolve-only",
   });

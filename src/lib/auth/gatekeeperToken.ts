@@ -1,21 +1,34 @@
-import { isJwtFormat } from "@omnidotdev/providers/auth";
-import { QueryClient } from "@tanstack/query-core";
-import ms from "ms";
-
 import {
   ACCESS_TOKEN_ERROR,
   AuthenticationError,
-  createAudienceCheckedVerifier,
-  parseAudienceMode,
-  parseAudiences,
-} from "lib/auth/accessToken";
+  createAccessTokenVerifier,
+  isJwtFormat,
+  resolveAccessTokenMode,
+} from "@omnidotdev/providers/auth";
+import { QueryClient } from "@tanstack/query-core";
+import ms from "ms";
+
 import {
   AUTH_AUDIENCE,
   AUTH_AUDIENCE_MODE,
   AUTH_BASE_URL,
 } from "lib/config/env.config";
 
-import type { VerifiedAccessToken } from "@omnidotdev/providers/auth";
+import type {
+  AccessTokenVerifierConfig,
+  VerifiedAccessToken,
+} from "@omnidotdev/providers/auth";
+
+/** Audiences a Gatekeeper JWT access token must name one of (`AUTH_AUDIENCE`) */
+const GATEKEEPER_AUDIENCES = AUTH_AUDIENCE.split(",").map((value) =>
+  value.trim(),
+);
+
+/** The key set this API has always verified against */
+const GATEKEEPER_JWKS_URL = `${AUTH_BASE_URL.replace(/\/+$/, "")}/.well-known/jwks.json`;
+
+/** Rollout mode, resolved once so an unset value warns once */
+const accessTokenMode = resolveAccessTokenMode(AUTH_AUDIENCE_MODE);
 
 /**
  * Userinfo claims (organization membership) are cached per token for 30
@@ -33,35 +46,54 @@ const queryClient = new QueryClient({
   },
 });
 
-/** Signature, issuer, audience and access token checks, then userinfo */
-const verifier = createAudienceCheckedVerifier({
-  authBaseUrl: AUTH_BASE_URL,
-  // The same key set this API has always verified against
-  jwksUrl: `${AUTH_BASE_URL.replace(/\/+$/, "")}/.well-known/jwks.json`,
-  audience: parseAudiences(AUTH_AUDIENCE),
-  mode: parseAudienceMode(AUTH_AUDIENCE_MODE),
-  queryClient,
-});
+/** Verifies a signed-in user's Gatekeeper access token */
+type GatekeeperTokenCheck = (token: string) => Promise<VerifiedAccessToken>;
 
 /**
- * Verify a signed-in user's Gatekeeper access token for GraphQL and the token
- * routes. Only JWTs are accepted: manifold-app, the one caller that sends a
- * person's token, gets a JWT, so an opaque token (issued to another product's
- * client) is refused. A JWT that fails any check never falls back to userinfo
- * @param token - Bearer token (never an `mf_` API token)
- * @throws {AuthenticationError} When the token is refused or cannot be checked
+ * Create the Gatekeeper access token check for GraphQL and the token routes:
+ * signature, issuer, an audience in `AUTH_AUDIENCE` and a `scope` (so an ID
+ * token is refused), then userinfo. In `log` mode (the default while
+ * `AUTH_AUDIENCE_MODE` is unset) a JWT refused only by that policy is still
+ * accepted and logged. Only JWTs are accepted, in both modes: manifold-app,
+ * the one caller that sends a person's token, gets a JWT, so an opaque token
+ * (issued to another product's client) is refused without asking userinfo
+ * @param overrides - Verifier config overrides (tests)
  */
-const verifyGatekeeperToken = (token: string): Promise<VerifiedAccessToken> => {
-  if (!isJwtFormat(token)) {
-    return Promise.reject(
-      new AuthenticationError(
+const createGatekeeperTokenCheck = (
+  overrides: Partial<AccessTokenVerifierConfig> = {},
+): GatekeeperTokenCheck => {
+  const verifier = createAccessTokenVerifier({
+    authBaseUrl: AUTH_BASE_URL,
+    jwksUrl: GATEKEEPER_JWKS_URL,
+    audience: GATEKEEPER_AUDIENCES,
+    // No client ids: an opaque token never reaches the verifier here
+    mode: accessTokenMode,
+    queryClient,
+    ...overrides,
+  });
+
+  return async (token) => {
+    if (!isJwtFormat(token)) {
+      throw new AuthenticationError(
         "Only JWT access tokens are accepted",
         ACCESS_TOKEN_ERROR.invalidToken,
-      ),
-    );
-  }
+      );
+    }
 
-  return verifier(token);
+    return verifier.verify(token);
+  };
 };
 
-export { verifyGatekeeperToken };
+/**
+ * Verify a signed-in user's Gatekeeper access token (never an `mf_` API token)
+ * @throws {AuthenticationError} When the token is refused or cannot be checked
+ */
+const verifyGatekeeperToken = createGatekeeperTokenCheck();
+
+export type { GatekeeperTokenCheck };
+export {
+  GATEKEEPER_AUDIENCES,
+  GATEKEEPER_JWKS_URL,
+  createGatekeeperTokenCheck,
+  verifyGatekeeperToken,
+};

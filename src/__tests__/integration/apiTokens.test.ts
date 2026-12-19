@@ -13,6 +13,9 @@ import {
   TEST_USER_ID,
   userInfoHandlerWithOrgs,
 } from "test/setup/mswServer";
+import { FOREIGN_AUDIENCES, makeTokenCheck } from "test/util/tokenCheck";
+
+import type { GatekeeperTokenCheck } from "lib/auth/gatekeeperToken";
 
 const connUrl = new URL(globalThis.__TEST_CONTAINER_CONNECTION_STRING__);
 process.env.PGHOST = connUrl.hostname;
@@ -183,8 +186,8 @@ describe("/api/tokens accepts only manifold-app's kind of token", () => {
     mswServer.resetHandlers();
   });
 
-  const list = (token: string) =>
-    createTokensApi().handle(
+  const list = (token: string, verifyToken?: GatekeeperTokenCheck) =>
+    createTokensApi({ verifyToken }).handle(
       new Request("http://localhost/api/tokens", {
         headers: { authorization: `Bearer ${token}` },
       }),
@@ -209,15 +212,67 @@ describe("/api/tokens accepts only manifold-app's kind of token", () => {
     expect(userinfoCalls).toBe(0);
   });
 
-  test("refuses an ID token without asking userinfo", async () => {
+  test("refuses an ID token in enforce mode without asking userinfo", async () => {
     const idToken = await generateTestToken({
       jti: crypto.randomUUID(),
       aud: "manifold-app-client",
       scope: undefined,
     });
 
-    expect((await list(idToken)).status).toBe(401);
+    const { verifyToken } = makeTokenCheck("enforce");
+
+    expect((await list(idToken, verifyToken)).status).toBe(401);
     expect(userinfoCalls).toBe(0);
+  });
+
+  test("refuses an opaque token in enforce mode without asking userinfo", async () => {
+    const { verifyToken } = makeTokenCheck("enforce");
+
+    expect(
+      (await list("opaque-token-from-another-product", verifyToken)).status,
+    ).toBe(401);
+    expect(userinfoCalls).toBe(0);
+  });
+
+  for (const audience of FOREIGN_AUDIENCES) {
+    test(`accepts a JWT for ${audience} with a warning in log mode, refuses it in enforce`, async () => {
+      const token = await generateTestToken({
+        jti: crypto.randomUUID(),
+        aud: [audience, `${AUTH_BASE_URL}/oauth2/userinfo`],
+        azp: "another-client",
+      });
+
+      const log = makeTokenCheck("log");
+      expect((await list(token, log.verifyToken)).status).toBe(200);
+      expect(log.warnings).toHaveLength(1);
+      expect(log.warnings[0]).toContain("INVALID_TOKEN_AUDIENCE");
+      expect(log.warnings[0]).toContain(audience);
+
+      const calls = userinfoCalls;
+      expect(
+        (await list(token, makeTokenCheck("enforce").verifyToken)).status,
+      ).toBe(401);
+      expect(userinfoCalls).toBe(calls);
+    });
+  }
+
+  test("accepts manifold-app's JWT in enforce mode", async () => {
+    const { verifyToken, warnings } = makeTokenCheck("enforce");
+
+    expect((await list(userToken, verifyToken)).status).toBe(200);
+    expect(warnings).toEqual([]);
+  });
+
+  test("answers 401 while userinfo is down", async () => {
+    mswServer.use(
+      http.get(`${AUTH_BASE_URL}/oauth2/userinfo`, () =>
+        HttpResponse.json({ error: "unavailable" }, { status: 503 }),
+      ),
+    );
+
+    const { verifyToken } = makeTokenCheck("enforce");
+
+    expect((await list(userToken, verifyToken)).status).toBe(401);
   });
 });
 
