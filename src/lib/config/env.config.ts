@@ -58,7 +58,8 @@ export const {
   /**
    * First-party OAuth client ids (comma-separated) whose opaque access tokens
    * the federation admin routes accept. Unset accepts an opaque token from any
-   * client there. GraphQL and the token routes refuse opaque tokens either way
+   * client there. GraphQL refuses opaque tokens, and the token routes refuse
+   * them in `enforce` mode (and log them in `log`)
    */
   AUTH_CLIENT_IDS,
   /** Enable authorization checks */
