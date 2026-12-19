@@ -41,12 +41,27 @@ export const {
    */
   AUTHZ_SERVICE_KEY,
   /**
-   * Audience (RFC 8707 resource) a JWT access token must name to reach the
-   * federation admin routes, e.g. https://api.manifold.omni.dev. Unset, those
-   * routes accept only opaque access tokens, which Gatekeeper's userinfo
-   * verifies
+   * Audiences (RFC 8707 resources, comma-separated) a Gatekeeper JWT access
+   * token must name one of, on GraphQL, the token routes and the federation
+   * admin routes: this API's own, plus the billing resource manifold-app signs
+   * in with. Gatekeeper mints one audience per token and manifold-app's token
+   * also calls billing, so billing stays here until Gatekeeper can mint a
+   * token for both or manifold-app gets its own resource
    */
-  AUTH_AUDIENCE,
+  AUTH_AUDIENCE = "https://api.manifold.omni.dev,https://api.billing.omni.dev",
+  /**
+   * `log` (default when unset) accepts a JWT issued for another API on GraphQL
+   * and the token routes and logs one warning per audience and client;
+   * `enforce` refuses it. The federation admin routes always enforce
+   */
+  AUTH_AUDIENCE_MODE,
+  /**
+   * First-party OAuth client ids (comma-separated) whose opaque access tokens
+   * the federation admin routes accept. Unset accepts an opaque token from any
+   * client there. GraphQL refuses opaque tokens, and the token routes refuse
+   * them in `enforce` mode (and log them in `log`)
+   */
+  AUTH_CLIENT_IDS,
   /** Enable authorization checks */
 
   /** Protect GraphQL routes (require authentication) */

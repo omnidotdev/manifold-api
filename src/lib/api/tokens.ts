@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
+import { verifyTokenRouteToken } from "lib/auth/gatekeeperToken";
 import { generateApiToken } from "lib/auth/token";
 import { enforceApiTokenLimit } from "lib/billing";
 import { protectRoutes } from "lib/config/env.config";
@@ -14,6 +15,7 @@ import {
 import { orgIdsFromClaims } from "lib/graphql/plugins/authentication.plugin";
 import { authz as defaultAuthz } from "lib/providers";
 
+import type { GatekeeperTokenCheck } from "lib/auth/gatekeeperToken";
 import type { TokenScope } from "lib/db/schema";
 
 /** The slice of the authz provider the mint check needs (injectable for tests) */
@@ -35,22 +37,21 @@ const extractBearerToken = (authHeader: string | null): string | null => {
 };
 
 /**
- * Resolve the user and their organizations from a Gatekeeper access token by
- * calling the userinfo endpoint, which validates the token on Gatekeeper's side.
+ * Resolve the user and their organizations from a Gatekeeper access token:
+ * the same JWT check as GraphQL (signature, issuer, an audience this API
+ * accepts), then userinfo for the claims. An opaque token is refused in
+ * `enforce` and logged in `log`. Any refusal or failure is null
  */
-const resolveUserFromJwt = async (token: string): Promise<TokenUser | null> => {
-  const authBaseUrl = process.env.AUTH_BASE_URL;
-  if (!authBaseUrl) return null;
-
+const resolveUserFromJwt = async (
+  token: string,
+  verifyToken: GatekeeperTokenCheck,
+): Promise<TokenUser | null> => {
   try {
-    const response = await fetch(`${authBaseUrl}/oauth2/userinfo`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as Record<string, unknown>;
-    return typeof data.sub === "string"
-      ? { id: data.sub, organizations: orgIdsFromClaims(data) }
-      : null;
+    const { claims } = await verifyToken(token);
+    return {
+      id: claims.sub,
+      organizations: orgIdsFromClaims(claims as Record<string, unknown>),
+    };
   } catch {
     return null;
   }
@@ -145,7 +146,14 @@ const TOKEN_LIST_COLUMNS = {
  * They sit alongside the GraphQL API because token creation requires
  * returning the plaintext token (which shouldn't be stored or exposed via GraphQL).
  */
-export const createTokensApi = ({ authz }: { authz?: AuthzCheck } = {}) =>
+export const createTokensApi = ({
+  authz,
+  verifyToken = verifyTokenRouteToken,
+}: {
+  authz?: AuthzCheck;
+  /** Gatekeeper access token check override (tests) */
+  verifyToken?: GatekeeperTokenCheck;
+} = {}) =>
   new Elysia({ prefix: "/api/tokens" })
     // create a new API token
     .post(
@@ -159,7 +167,7 @@ export const createTokensApi = ({ authz }: { authz?: AuthzCheck } = {}) =>
           };
         }
 
-        const user = await resolveUserFromJwt(authToken);
+        const user = await resolveUserFromJwt(authToken, verifyToken);
         if (!user) {
           set.status = 401;
           return { error: "Invalid or expired JWT" };
@@ -288,7 +296,7 @@ export const createTokensApi = ({ authz }: { authz?: AuthzCheck } = {}) =>
           return { error: "User authentication required" };
         }
 
-        const user = await resolveUserFromJwt(authToken);
+        const user = await resolveUserFromJwt(authToken, verifyToken);
         if (!user) {
           set.status = 401;
           return { error: "Invalid or expired JWT" };
@@ -346,7 +354,7 @@ export const createTokensApi = ({ authz }: { authz?: AuthzCheck } = {}) =>
           return { error: "User authentication required" };
         }
 
-        const user = await resolveUserFromJwt(authToken);
+        const user = await resolveUserFromJwt(authToken, verifyToken);
         if (!user) {
           set.status = 401;
           return { error: "Invalid or expired JWT" };
