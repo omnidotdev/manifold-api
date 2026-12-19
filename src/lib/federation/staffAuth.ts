@@ -124,6 +124,12 @@ export const liveFederationStaffAuth: FederationStaffAuth = {
     jwksUrl: GATEKEEPER_JWKS_URL,
     audience: GATEKEEPER_AUDIENCES,
     clientIds: AUTH_CLIENT_IDS,
+    // Staff send opaque tokens issued to other clients, and this API has no
+    // sign-in client of its own to name (`AUTH_CLIENT_IDS` is unset in
+    // production), so with no client ids any client's opaque token is accepted.
+    // The explicit `enforce` above would otherwise refuse every one. The
+    // caller must still be on the Warden staff list
+    opaqueClients: "any",
     mode: "enforce",
   }),
   staffGate:
