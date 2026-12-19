@@ -2,4 +2,4 @@
 "@omnidotdev/manifold-api": patch
 ---
 
-Manifold now accepts only EdDSA-signed sign-in tokens, matching Omni's identity service. Rate limits now use the client address the proxy recorded, so they can't be dodged by rewriting forwarded headers.
+Manifold now accepts only EdDSA-signed sign-in tokens, matching Omni's identity service. Rate limits now apply per client, counting IPv6 addresses by their /64 network.
