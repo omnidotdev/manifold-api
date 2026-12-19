@@ -1,5 +1,6 @@
 import {
   ACCESS_TOKEN_ERROR,
+  ACCESS_TOKEN_REFUSAL,
   AuthenticationError,
   createAccessTokenVerifier,
   isJwtFormat,
@@ -49,46 +50,87 @@ const queryClient = new QueryClient({
 /** Verifies a signed-in user's Gatekeeper access token */
 type GatekeeperTokenCheck = (token: string) => Promise<VerifiedAccessToken>;
 
+/** Most distinct opaque token clients logged before the warnings stop */
+const MAX_WARNED_CLIENTS = 1000;
+
+type GatekeeperTokenCheckConfig = Partial<AccessTokenVerifierConfig> & {
+  /**
+   * What an opaque token gets. `refuse`: refused in both modes, without
+   * asking userinfo (GraphQL, which has always refused them). `policy`:
+   * refused in `enforce`; in `log` accepted through userinfo, as the token
+   * routes always did, and logged once per client
+   */
+  opaqueTokens?: "refuse" | "policy";
+};
+
 /**
- * Create the Gatekeeper access token check for GraphQL and the token routes:
+ * Create a Gatekeeper access token check for GraphQL or the token routes:
  * signature, issuer, an audience in `AUTH_AUDIENCE` and a `scope` (so an ID
  * token is refused), then userinfo. In `log` mode (the default while
  * `AUTH_AUDIENCE_MODE` is unset) a JWT refused only by that policy is still
- * accepted and logged. Only JWTs are accepted, in both modes: manifold-app,
- * the one caller that sends a person's token, gets a JWT, so an opaque token
- * (issued to another product's client) is refused without asking userinfo
- * @param overrides - Verifier config overrides (tests)
+ * accepted and logged. manifold-app, the one caller that sends a person's
+ * token, gets a JWT, so an opaque token (issued to another product's client)
+ * is refused as `opaqueTokens` says
+ * @param config - Opaque token rule, plus verifier config overrides (tests)
  */
-const createGatekeeperTokenCheck = (
-  overrides: Partial<AccessTokenVerifierConfig> = {},
-): GatekeeperTokenCheck => {
+const createGatekeeperTokenCheck = ({
+  opaqueTokens = "refuse",
+  ...overrides
+}: GatekeeperTokenCheckConfig = {}): GatekeeperTokenCheck => {
+  const mode = overrides.mode ?? accessTokenMode;
+  const logger = overrides.logger ?? console;
   const verifier = createAccessTokenVerifier({
     authBaseUrl: AUTH_BASE_URL,
     jwksUrl: GATEKEEPER_JWKS_URL,
     audience: GATEKEEPER_AUDIENCES,
-    // No client ids: an opaque token never reaches the verifier here
-    mode: accessTokenMode,
+    // No client ids: opaque tokens are handled by `opaqueTokens` here
+    mode,
     queryClient,
     ...overrides,
   });
 
+  const warnedClients = new Set<string>();
+
   return async (token) => {
-    if (!isJwtFormat(token)) {
+    if (isJwtFormat(token)) return verifier.verify(token);
+
+    if (opaqueTokens === "refuse" || mode === "enforce") {
       throw new AuthenticationError(
         "Only JWT access tokens are accepted",
         ACCESS_TOKEN_ERROR.invalidToken,
       );
     }
 
-    return verifier.verify(token);
+    // `log` mode: accepted through userinfo, as before this check
+    const verified = await verifier.verify(token);
+    const azp = (verified.claims as { azp?: unknown }).azp;
+    const client = typeof azp === "string" ? azp : "-";
+    if (!warnedClients.has(client) && warnedClients.size < MAX_WARNED_CLIENTS) {
+      warnedClients.add(client);
+      logger.warn(
+        `[auth] ${ACCESS_TOKEN_REFUSAL.opaqueRefused} (log mode, accepted): azp=${client}`,
+      );
+    }
+
+    return verified;
   };
 };
 
 /**
- * Verify a signed-in user's Gatekeeper access token (never an `mf_` API token)
+ * Verify a signed-in user's Gatekeeper access token on GraphQL (never an `mf_`
+ * API token). Opaque tokens are refused in both modes
  * @throws {AuthenticationError} When the token is refused or cannot be checked
  */
 const verifyGatekeeperToken = createGatekeeperTokenCheck();
+
+/**
+ * Verify a signed-in user's Gatekeeper access token on the token routes.
+ * Opaque tokens are refused in `enforce` and logged in `log`
+ * @throws {AuthenticationError} When the token is refused or cannot be checked
+ */
+const verifyTokenRouteToken = createGatekeeperTokenCheck({
+  opaqueTokens: "policy",
+});
 
 export type { GatekeeperTokenCheck };
 export {
@@ -96,4 +138,5 @@ export {
   GATEKEEPER_JWKS_URL,
   createGatekeeperTokenCheck,
   verifyGatekeeperToken,
+  verifyTokenRouteToken,
 };

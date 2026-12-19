@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
-import { verifyGatekeeperToken } from "lib/auth/gatekeeperToken";
+import { verifyTokenRouteToken } from "lib/auth/gatekeeperToken";
 import { generateApiToken } from "lib/auth/token";
 import { enforceApiTokenLimit } from "lib/billing";
 import { protectRoutes } from "lib/config/env.config";
@@ -37,9 +37,10 @@ const extractBearerToken = (authHeader: string | null): string | null => {
 };
 
 /**
- * Resolve the user and their organizations from a Gatekeeper JWT access token:
- * the same check as GraphQL (signature, issuer, an audience this API accepts),
- * then userinfo for the claims. Any refusal or failure is null
+ * Resolve the user and their organizations from a Gatekeeper access token:
+ * the same JWT check as GraphQL (signature, issuer, an audience this API
+ * accepts), then userinfo for the claims. An opaque token is refused in
+ * `enforce` and logged in `log`. Any refusal or failure is null
  */
 const resolveUserFromJwt = async (
   token: string,
@@ -147,7 +148,7 @@ const TOKEN_LIST_COLUMNS = {
  */
 export const createTokensApi = ({
   authz,
-  verifyToken = verifyGatekeeperToken,
+  verifyToken = verifyTokenRouteToken,
 }: {
   authz?: AuthzCheck;
   /** Gatekeeper access token check override (tests) */

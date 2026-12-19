@@ -169,7 +169,7 @@ describe("POST /api/tokens authorization", () => {
   });
 });
 
-describe("/api/tokens accepts only manifold-app's kind of token", () => {
+describe("/api/tokens access token audience", () => {
   let userinfoCalls = 0;
 
   beforeEach(() => {
@@ -207,9 +207,22 @@ describe("/api/tokens accepts only manifold-app's kind of token", () => {
     expect((await list(token)).status).toBe(200);
   });
 
-  test("refuses an opaque token without asking userinfo", async () => {
-    expect((await list("opaque-token-from-another-product")).status).toBe(401);
-    expect(userinfoCalls).toBe(0);
+  test("accepts an opaque token through userinfo with a warning in log mode", async () => {
+    const { verifyToken, warnings } = makeTokenCheck("log", "policy");
+
+    expect(
+      (await list("opaque-token-from-another-product", verifyToken)).status,
+    ).toBe(200);
+    expect(userinfoCalls).toBe(1);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("OPAQUE_TOKEN_REFUSED");
+  });
+
+  test("runs in log mode when AUTH_AUDIENCE_MODE is unset", async () => {
+    expect(process.env.AUTH_AUDIENCE_MODE).toBeUndefined();
+
+    // The routes as the API builds them accept an opaque token, as before
+    expect((await list("opaque-token-default-routes")).status).toBe(200);
   });
 
   test("refuses an ID token in enforce mode without asking userinfo", async () => {
@@ -226,7 +239,7 @@ describe("/api/tokens accepts only manifold-app's kind of token", () => {
   });
 
   test("refuses an opaque token in enforce mode without asking userinfo", async () => {
-    const { verifyToken } = makeTokenCheck("enforce");
+    const { verifyToken } = makeTokenCheck("enforce", "policy");
 
     expect(
       (await list("opaque-token-from-another-product", verifyToken)).status,

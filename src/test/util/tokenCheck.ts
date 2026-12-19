@@ -7,11 +7,16 @@ import { createGatekeeperTokenCheck } from "lib/auth/gatekeeperToken";
  * with a fresh userinfo cache and a logger that records the warnings for
  * tokens accepted only because of `log` mode
  * @param mode - `log` or `enforce`
+ * @param opaqueTokens - `refuse` (GraphQL) or `policy` (the token routes)
  */
-export const makeTokenCheck = (mode: "log" | "enforce") => {
+export const makeTokenCheck = (
+  mode: "log" | "enforce",
+  opaqueTokens: "refuse" | "policy" = "refuse",
+) => {
   const warnings: string[] = [];
   const verifyToken = createGatekeeperTokenCheck({
     mode,
+    opaqueTokens,
     queryClient: createAuthQueryClient(),
     logger: {
       info: () => {},
