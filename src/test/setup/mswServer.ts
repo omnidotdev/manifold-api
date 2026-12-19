@@ -41,14 +41,21 @@ testPublicJwk.use = "sig";
 testPublicJwk.alg = "RS256";
 
 /**
- * Generate a valid test JWT.
+ * Generate a valid test JWT, by default an access token shaped like the one
+ * Gatekeeper mints for manifold-app (the billing resource plus userinfo in
+ * `aud`, and a `scope`). Override any claim, e.g. `aud` for another API
  */
 export const generateTestToken = async (
-  claims: { sub: string } & Record<string, unknown> = { sub: TEST_USER_ID },
+  claims: Record<string, unknown> = {},
 ): Promise<string> => {
   const now = Math.floor(Date.now() / 1000);
 
-  return new SignJWT(claims)
+  return new SignJWT({
+    sub: TEST_USER_ID,
+    aud: ["https://api.billing.omni.dev", `${AUTH_BASE_URL}/oauth2/userinfo`],
+    scope: "openid profile email",
+    ...claims,
+  })
     .setProtectedHeader({ alg: "RS256", kid: "test-key-id" })
     .setIssuer(AUTH_BASE_URL)
     .setIssuedAt(now)

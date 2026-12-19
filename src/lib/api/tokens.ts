@@ -1,6 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
+import { verifyGatekeeperToken } from "lib/auth/gatekeeperToken";
 import { generateApiToken } from "lib/auth/token";
 import { enforceApiTokenLimit } from "lib/billing";
 import { protectRoutes } from "lib/config/env.config";
@@ -35,22 +36,17 @@ const extractBearerToken = (authHeader: string | null): string | null => {
 };
 
 /**
- * Resolve the user and their organizations from a Gatekeeper access token by
- * calling the userinfo endpoint, which validates the token on Gatekeeper's side.
+ * Resolve the user and their organizations from a Gatekeeper JWT access token:
+ * the same check as GraphQL (signature, issuer, an audience this API accepts),
+ * then userinfo for the claims. Any refusal or failure is null
  */
 const resolveUserFromJwt = async (token: string): Promise<TokenUser | null> => {
-  const authBaseUrl = process.env.AUTH_BASE_URL;
-  if (!authBaseUrl) return null;
-
   try {
-    const response = await fetch(`${authBaseUrl}/oauth2/userinfo`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as Record<string, unknown>;
-    return typeof data.sub === "string"
-      ? { id: data.sub, organizations: orgIdsFromClaims(data) }
-      : null;
+    const { claims } = await verifyGatekeeperToken(token);
+    return {
+      id: claims.sub,
+      organizations: orgIdsFromClaims(claims as Record<string, unknown>),
+    };
   } catch {
     return null;
   }

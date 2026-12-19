@@ -54,7 +54,8 @@ See `.env.local.template` for all available configuration options with descripti
 | `AUTHZ_API_URL` | unset | Warden URL. Backs the admin role gates and the check that holds every person's `mf_` token to its creator's current role in the namespace's workspace (unset, both are skipped) |
 | `AUTH_WEBHOOK_SECRET` | unset | Secret Vortex signs Gatekeeper identity events with, for `POST /webhooks/idp` (unset, the webhook refuses every delivery) |
 | `AUTHZ_SERVICE_KEY` | unset | Warden service key, required whenever `AUTHZ_API_URL` is set: it authenticates every Warden permission check (unset, namespace and repository deletion and token minting are always denied), and opens the `/admin/federation` routes to Omni staff (unset, they refuse every request) |
-| `AUTH_AUDIENCE` | unset | Audience a JWT access token must name to reach `/admin/federation` (unset, only opaque access tokens are accepted there) |
+| `AUTH_AUDIENCE` | `https://api.manifold.omni.dev,https://api.billing.omni.dev` | Audiences (comma-separated) a Gatekeeper JWT access token must name one of, on GraphQL, `/api/tokens` and `/admin/federation`. Billing is listed because manifold-app's sign-in token names the billing API, which it also calls |
+| `AUTH_AUDIENCE_MODE` | `log` | `log` accepts a JWT for another audience on GraphQL and `/api/tokens` and logs its `aud` and `azp`; `enforce` refuses it. `/admin/federation` always enforces |
 | `MCP_CATALOG_URL` | `https://api.omni.dev/graphql` | Omni catalog GraphQL endpoint whose public MCP servers back the `MCP_CATALOG_NAMESPACE` registry (empty disables it) |
 | `MCP_CATALOG_NAMESPACE` | `omni` | Namespace the catalog's MCP servers are served under |
 | `MCP_CATALOG_TTL_MS` | `300000` | How long a catalog snapshot is served before refetching |

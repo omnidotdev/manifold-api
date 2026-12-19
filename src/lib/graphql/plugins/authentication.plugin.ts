@@ -1,11 +1,10 @@
 import { useGenericAuth } from "@envelop/generic-auth";
-import { QueryClient } from "@tanstack/query-core";
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import ms from "ms";
 
+import { AuthenticationError } from "lib/auth/accessToken";
 import { markTokenUsed, resolveActiveToken } from "lib/auth/activeToken";
+import { verifyGatekeeperToken } from "lib/auth/gatekeeperToken";
 import { isPlatformToken } from "lib/auth/platformTokens";
-import { fetchWithOutageGrace } from "lib/auth/userInfoOutage";
 import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
@@ -74,82 +73,10 @@ export const orgIdsFromClaims = (claims: Record<string, unknown>): string[] => {
   return ids;
 };
 
-class AuthenticationError extends Error {
-  readonly code: string;
-
-  constructor(message: string, code: string) {
-    super(message);
-    this.name = "AuthenticationError";
-    this.code = code;
-  }
-}
-
-/**
- * Userinfo claims (organization membership) are cached per token for 30
- * seconds and dropped a minute after their last fetch, so a membership change
- * or a token the identity provider no longer honors takes effect within 30
- * seconds
- */
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: false,
-      staleTime: ms("30s"),
-      gcTime: ms("1m"),
-    },
-  },
-});
-
-/**
- * Remote JWKS for verifying JWT signatures from Gatekeeper, created lazily.
- *
- * Building it at module load crashed the whole service at boot when
- * AUTH_BASE_URL was unset (e.g. an ungated single-owner self-host instance):
- * `new URL("/.well-known/jwks.json")` throws on a base-less URL. Defer it so the
- * service boots regardless; a JWT request then fails cleanly per-request when
- * auth is not configured, rather than taking the process down.
- * jose's createRemoteJWKSet handles caching and key rotation automatically.
- * @see https://www.better-auth.com/docs/plugins/jwt
- */
-let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
-const getJwks = (): ReturnType<typeof createRemoteJWKSet> => {
-  if (!AUTH_BASE_URL) {
-    throw new AuthenticationError(
-      "JWT verification is not configured",
-      "AUTH_NOT_CONFIGURED",
-    );
-  }
-  if (!jwks) {
-    jwks = createRemoteJWKSet(
-      new URL(`${AUTH_BASE_URL}/.well-known/jwks.json`),
-    );
-  }
-  return jwks;
-};
-
-/**
- * Verify JWT signature using Gatekeeper's JWKS endpoint.
- * Returns the verified payload or throws an error.
- */
-const verifyAccessToken = async (token: string): Promise<UserInfoClaims> => {
-  const { payload } = await jwtVerify(token, getJwks(), {
-    issuer: AUTH_BASE_URL,
-  });
-
-  if (!payload.sub) {
-    throw new AuthenticationError(
-      "Missing required 'sub' claim",
-      "MISSING_SUB_CLAIM",
-    );
-  }
-
-  return payload as UserInfoClaims;
-};
-
 /**
  * Validate token claims.
  */
-const validateClaims = (claims: UserInfoClaims): void => {
+const validateClaims = (claims: JWTPayload): void => {
   const now = Math.floor(Date.now() / 1000);
 
   // validate `exp`
@@ -243,48 +170,21 @@ const resolveUser: ResolveUserFn<ContextObserver, GraphQLContext> = async (
       return tokenObserver;
     }
 
-    // verify JWT signature using JWKS (cryptographic verification)
-    const verifiedPayload = await verifyAccessToken(accessToken);
+    // Verify the Gatekeeper access token (signature, issuer, an audience this
+    // API accepts, access token not ID token) and read the full claims (org
+    // membership, profile) from userinfo, rechecked every 30 seconds
+    const { claims, jwt } = await verifyGatekeeperToken(accessToken);
 
-    // fetch additional claims from userinfo (org membership, profile data)
-    // access tokens may not contain all claims, userinfo provides the full set
-    // fetchQuery honors staleTime (ensureQueryData would serve the cached
-    // claims however stale, and a server never garbage collects them by
-    // default)
-    const claims = await fetchWithOutageGrace(queryClient, {
-      queryKey: ["UserInfo", { accessToken }],
-      queryFn: async () => {
-        const response = await fetch(`${AUTH_BASE_URL}/oauth2/userinfo`, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-          },
-          signal: AbortSignal.timeout(10_000),
-        });
-
-        if (!response.ok) {
-          throw new AuthenticationError(
-            `Userinfo request failed (${response.status})`,
-            "USERINFO_FAILED",
-          );
-        }
-
-        const userInfoClaims: UserInfoClaims = await response.json();
-
-        return userInfoClaims;
-      },
-    });
-
-    if (!claims) {
-      if (process.env.PROTECT_ROUTES !== "true") return null;
-
+    // Opaque tokens are refused above, so a verified token always has a payload
+    if (!jwt) {
       throw new AuthenticationError(
-        "Invalid access token or request failed",
-        "INVALID_CLAIMS",
+        "Only JWT access tokens are accepted",
+        "INVALID_TOKEN",
       );
     }
 
     // validate time-based claims from verified payload
-    validateClaims(verifiedPayload);
+    validateClaims(jwt);
 
     // return observer from claims (no local user table)
     return {

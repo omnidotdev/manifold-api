@@ -14,6 +14,7 @@ import {
 } from "@omnidotdev/providers/auth";
 import { createStaffGate } from "@omnidotdev/providers/authz";
 
+import { parseAudiences } from "lib/auth/accessToken";
 import {
   AUTHZ_API_URL,
   AUTHZ_SERVICE_KEY,
@@ -116,7 +117,7 @@ export const liveFederationStaffAuth: FederationStaffAuth = {
     authBaseUrl: AUTH_BASE_URL,
     // The same key set the GraphQL authentication plugin verifies against
     jwksUrl: `${AUTH_BASE_URL.replace(/\/+$/, "")}/.well-known/jwks.json`,
-    audience: AUTH_AUDIENCE?.trim() || undefined,
+    audience: parseAudiences(AUTH_AUDIENCE),
   }),
   staffGate:
     AUTHZ_API_URL?.trim() && AUTHZ_SERVICE_KEY?.trim()

@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
+import { HttpResponse, http } from "msw";
 
 import { authorizeTokenMint, createTokensApi } from "lib/api/tokens";
 import { generateApiToken } from "lib/auth/token";
+import { AUTH_BASE_URL } from "lib/config/env.config";
 import { apiTokenTable } from "lib/db/schema";
 import { namespaceFactory, repositoryFactory } from "test/factories";
 import {
+  generateTestToken,
   mswServer,
-  TEST_TOKEN,
   TEST_USER_ID,
   userInfoHandlerWithOrgs,
 } from "test/setup/mswServer";
@@ -24,6 +26,13 @@ const ORG_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 
 const getDb = () => globalThis.__TEST_DATABASE__.db;
 
+// A fresh access token per test: a token's userinfo claims are cached for 30
+// seconds, so each test's organizations must not come from another test's
+let userToken: string;
+beforeEach(async () => {
+  userToken = await generateTestToken({ jti: crypto.randomUUID() });
+});
+
 /** An authz provider answering every role check with `answer` */
 const authzAnswering = (answer: boolean) => ({
   checkPermission: async () => answer,
@@ -37,7 +46,7 @@ const mint = (
     new Request("http://localhost/api/tokens", {
       method: "POST",
       headers: {
-        authorization: `Bearer ${TEST_TOKEN}`,
+        authorization: `Bearer ${userToken}`,
         "content-type": "application/json",
       },
       body: JSON.stringify({ name: "ci", scope: "write", ...body }),
@@ -157,6 +166,61 @@ describe("POST /api/tokens authorization", () => {
   });
 });
 
+describe("/api/tokens accepts only manifold-app's kind of token", () => {
+  let userinfoCalls = 0;
+
+  beforeEach(() => {
+    userinfoCalls = 0;
+    mswServer.use(
+      http.get(`${AUTH_BASE_URL}/oauth2/userinfo`, () => {
+        userinfoCalls++;
+        return HttpResponse.json({ sub: TEST_USER_ID });
+      }),
+    );
+  });
+
+  afterEach(() => {
+    mswServer.resetHandlers();
+  });
+
+  const list = (token: string) =>
+    createTokensApi().handle(
+      new Request("http://localhost/api/tokens", {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+    );
+
+  test("accepts manifold-app's JWT", async () => {
+    expect((await list(userToken)).status).toBe(200);
+    expect(userinfoCalls).toBe(1);
+  });
+
+  test("accepts a JWT minted for this API", async () => {
+    const token = await generateTestToken({
+      jti: crypto.randomUUID(),
+      aud: ["https://api.manifold.omni.dev", `${AUTH_BASE_URL}/oauth2/userinfo`],
+    });
+
+    expect((await list(token)).status).toBe(200);
+  });
+
+  test("refuses an opaque token without asking userinfo", async () => {
+    expect((await list("opaque-token-from-another-product")).status).toBe(401);
+    expect(userinfoCalls).toBe(0);
+  });
+
+  test("refuses an ID token without asking userinfo", async () => {
+    const idToken = await generateTestToken({
+      jti: crypto.randomUUID(),
+      aud: "manifold-app-client",
+      scope: undefined,
+    });
+
+    expect((await list(idToken)).status).toBe(401);
+    expect(userinfoCalls).toBe(0);
+  });
+});
+
 describe("authorizeTokenMint", () => {
   const user = { id: TEST_USER_ID, organizations: [ORG_A] };
 
@@ -210,7 +274,7 @@ const call = (
   app.handle(
     new Request(`http://localhost/api/tokens${path}`, {
       method,
-      headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      headers: { authorization: `Bearer ${userToken}` },
     }),
   );
 
