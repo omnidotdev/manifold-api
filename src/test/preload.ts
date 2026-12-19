@@ -13,6 +13,8 @@ process.env.BLOB_STORAGE_DIR = mkdtempSync(
   join(tmpdir(), "manifold-blob-test-"),
 );
 
+import { afterAll } from "bun:test";
+
 import { makeSchema } from "postgraphile";
 
 import { createGraphilePreset } from "lib/config/graphile.config";
@@ -51,14 +53,39 @@ const cleanup = async () => {
 
   mswServer.close();
 
+  // Bounded: a client a test left checked out holds `end()` open, which would
+  // time the hook out before the container is removed
   if (globalThis.__TEST_DATABASE__) {
-    await globalThis.__TEST_DATABASE__.cleanup();
+    await Promise.race([
+      globalThis.__TEST_DATABASE__.cleanup(),
+      Bun.sleep(2_000),
+    ]);
   }
 
   await stopPostgresContainer();
 
   console.log("[preload] Test cleanup complete.\n");
 };
+
+/**
+ * Register cleanup handlers, before anything is started so a setup that fails
+ * partway still tears down. A preload's `afterAll` runs once after the last
+ * test file. `bun test` emits neither `beforeExit` nor `exit`, so a teardown
+ * registered only there never ran and left every run's container running (the
+ * container also has a reaper for exits that skip this hook, see
+ * startPostgresContainer)
+ */
+// Removing the container can outlast the default 5 second hook timeout on a
+// loaded machine
+afterAll(cleanup, { timeout: 30_000 });
+process.on("SIGINT", async () => {
+  await cleanup();
+  process.exit(130);
+});
+process.on("SIGTERM", async () => {
+  await cleanup();
+  process.exit(143);
+});
 
 /**
  * Global test preload - runs once before all test files.
@@ -91,16 +118,3 @@ console.log("[preload] Starting MSW server...");
 mswServer.listen({ onUnhandledRequest: "error" });
 
 console.log("[preload] Test environment ready.\n");
-
-/**
- * Register cleanup handlers for various exit scenarios.
- */
-process.on("beforeExit", cleanup);
-process.on("SIGINT", async () => {
-  await cleanup();
-  process.exit(130);
-});
-process.on("SIGTERM", async () => {
-  await cleanup();
-  process.exit(143);
-});
