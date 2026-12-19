@@ -23,6 +23,22 @@ describe("federation staff token check", () => {
     expect(jwt).toBeNull();
   });
 
+  test("accepts an opaque token from any client while AUTH_CLIENT_IDS is unset", async () => {
+    expect(process.env.AUTH_CLIENT_IDS).toBeUndefined();
+    mswServer.use(
+      http.get(`${AUTH_BASE_URL}/oauth2/userinfo`, () =>
+        HttpResponse.json({ sub: TEST_USER_ID, azp: "another-product-client" }),
+      ),
+    );
+
+    const { claims, jwt } = await liveFederationStaffAuth.verifier.verify(
+      "opaque-staff-token-other-client",
+    );
+
+    expect(claims.sub).toBe(TEST_USER_ID);
+    expect(jwt).toBeNull();
+  });
+
   test("refuses a JWT for another API even while AUTH_AUDIENCE_MODE is unset", async () => {
     expect(process.env.AUTH_AUDIENCE_MODE).toBeUndefined();
     const token = await generateTestToken({

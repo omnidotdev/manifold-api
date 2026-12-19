@@ -159,7 +159,7 @@ const app = new Elysia({
   )
   // rate limiting (high limit to support concurrent OCI blob uploads).
   // Keyed on the REAL client IP so it is per-tenant, not one global bucket:
-  // behind Cloudflare + the gateway the socket IP is the proxy's.
+  // behind the Fractal ingress the socket IP is the proxy's
   .use(
     rateLimit({
       max: 1000,

@@ -33,16 +33,16 @@ const accessTokenMode = resolveAccessTokenMode(AUTH_AUDIENCE_MODE);
 
 /**
  * Userinfo claims (organization membership) are cached per token for 30
- * seconds and dropped a minute after their last fetch, so a membership change
- * or a token the identity provider no longer honors takes effect within 30
- * seconds
+ * seconds, so a membership change or a token the identity provider no longer
+ * honors takes effect within 30 seconds. They are kept 5 minutes after their
+ * last fetch, the verifier's grace for riding out an identity provider outage
  */
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: false,
       staleTime: ms("30s"),
-      gcTime: ms("1m"),
+      gcTime: ms("5m"),
     },
   },
 });
@@ -83,7 +83,10 @@ const createGatekeeperTokenCheck = ({
     authBaseUrl: AUTH_BASE_URL,
     jwksUrl: GATEKEEPER_JWKS_URL,
     audience: GATEKEEPER_AUDIENCES,
-    // No client ids: opaque tokens are handled by `opaqueTokens` here
+    // No client ids: opaque tokens are handled by `opaqueTokens` here, which
+    // refuses them before the verifier sees one unless `log` mode accepts them.
+    // `"any"` keeps the verifier from checking (and logging) the client again
+    opaqueClients: "any",
     mode,
     queryClient,
     ...overrides,
