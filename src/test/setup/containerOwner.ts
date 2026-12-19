@@ -55,8 +55,10 @@ export const currentOwner = (): ContainerOwner => ({
 });
 
 /**
- * The labels naming an owner. The pid stays the bare value of `labelKey`, so
- * checkouts that predate the other labels still read it
+ * The labels naming an owner. The pid stays the bare value of `labelKey`:
+ * checkouts that predate the other labels read only that label and remove a
+ * container whose value is not a running pid, so keeping the pid there is what
+ * makes them see this run's container as live instead of deleting its database
  */
 export const ownerLabels = (
   labelKey: string,
