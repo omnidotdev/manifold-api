@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { Elysia } from "elysia";
 
+import { indexLookup } from "lib/cargo/index";
+import { cratePrefix } from "lib/cargo/prefix";
+import { cargoMetadataTable, tagTable } from "lib/db/schema";
 import createMutationScopePlugin from "lib/graphql/plugins/mutationScope.plugin";
-import { tagTable } from "lib/db/schema";
 import { ociRouter } from "lib/oci";
 import { artifactFactory } from "test/factories/artifact.factory";
 import { namespaceFactory } from "test/factories/namespace.factory";
@@ -178,6 +180,49 @@ describe("a tag names an artifact of its own repository", () => {
     expect(await tagsOf(repoB.id)).toHaveLength(1);
   });
 
+  test("two aliased updateTag fields cannot leave a tag on another repository's artifact", async () => {
+    const { repoB, repoB2, artifactB, artifactB2 } = await seed();
+    const [tag] = await getTestDb()
+      .db.insert(tagTable)
+      .values({ repositoryId: repoB.id, artifactId: artifactB.id, name: "v1" })
+      .returning();
+
+    // each field alone is consistent against the state before the request
+    const result = await orgBClient().execute(
+      /* GraphQL */ `
+        mutation ($id: UUID!, $a2: UUID!, $r2: UUID!, $r1: UUID!) {
+          first: updateTag(input: { rowId: $id, patch: { artifactId: $a2, repositoryId: $r2 } }) { tag { rowId } }
+          second: updateTag(input: { rowId: $id, patch: { repositoryId: $r1 } }) { tag { rowId } }
+        }
+      `,
+      { id: tag!.id, a2: artifactB2.id, r2: repoB2.id, r1: repoB.id },
+    );
+
+    expect(result.errors).toBeDefined();
+    const [row] = await getTestDb()
+      .db.select()
+      .from(tagTable)
+      .where(eq(tagTable.id, tag!.id));
+    expect(row?.repositoryId === repoB.id && row?.artifactId === artifactB2.id).toBe(false);
+  });
+
+  test("the database refuses a tag on another repository's artifact", async () => {
+    const { repoB, artifactB2 } = await seed();
+
+    const insert = async () => {
+      await getTestDb().db.insert(tagTable).values({
+        repositoryId: repoB.id,
+        artifactId: artifactB2.id,
+        name: "x",
+      });
+    };
+    const error = (await insert().catch((err: unknown) => err)) as {
+      cause?: { constraint?: string };
+    };
+    expect(error?.cause?.constraint).toBe("tag_artifact_in_repository_fk");
+    expect(await tagsOf(repoB.id)).toHaveLength(0);
+  });
+
   test("updateTag still renames a tag", async () => {
     const { repoB, artifactB } = await seed();
     const [tag] = await getTestDb()
@@ -195,7 +240,7 @@ describe("a tag names an artifact of its own repository", () => {
   });
 });
 
-describe("an artifact's repository, digest and storage are fixed", () => {
+describe("an artifact's storage and timestamps are set by the server", () => {
   beforeEach(async () => {
     await getTestDb().db.execute(
       sql`TRUNCATE TABLE upload_session, artifact, tag, repository, namespace CASCADE`,
@@ -227,29 +272,71 @@ describe("an artifact's repository, digest and storage are fixed", () => {
     expect(result.errors?.[0]?.message).toContain("storagePath");
   });
 
-  for (const field of ["repositoryId", "digest", "storagePath"]) {
-    test(`updateArtifact takes no ${field}`, async () => {
-      const { repoB2, artifactB } = await seed();
-      const value = field === "repositoryId" ? repoB2.id : "sha256:other";
+  test("artifacts have no update mutation", async () => {
+    await seed();
 
-      const result = await orgBClient().execute(
-        /* GraphQL */ `
-          mutation ($input: UpdateArtifactInput!) {
-            updateArtifact(input: $input) { artifact { rowId } }
+    const result = await orgBClient().execute(/* GraphQL */ `
+      {
+        __type(name: "Mutation") {
+          fields {
+            name
           }
-        `,
-        { input: { rowId: artifactB.id, patch: { [field]: value } } },
-      );
+        }
+      }
+    `);
 
-      expect(result.errors?.[0]?.message).toContain(field);
+    const names = (
+      result.data as { __type: { fields: { name: string }[] } }
+    ).__type.fields.map((field) => field.name);
+    expect(names).toContain("createArtifact");
+    expect(names.filter((name) => name.startsWith("updateArtifact"))).toEqual(
+      [],
+    );
+  });
+
+  test("createdAt is not an input", async () => {
+    const { repoB, artifactB } = await seed();
+
+    const result = await orgBClient().execute(CREATE_TAG, {
+      input: {
+        tag: {
+          repositoryId: repoB.id,
+          artifactId: artifactB.id,
+          name: "v1",
+          createdAt: "2000-01-01T00:00:00Z",
+        },
+      },
     });
-  }
+
+    expect(result.errors?.[0]?.message).toContain("createdAt");
+  });
 });
 
+/**
+ * Rows written before the foreign key existed can still point a tag at
+ * another repository's artifact, so the reads are checked with the key
+ * dropped and the crossed rows planted directly
+ */
 describe("registry reads resolve a tag inside its own repository", () => {
+  beforeAll(async () => {
+    await getTestDb().db.execute(
+      sql`ALTER TABLE tag DROP CONSTRAINT tag_artifact_in_repository_fk`,
+    );
+  });
+
   beforeEach(async () => {
     await getTestDb().db.execute(
       sql`TRUNCATE TABLE upload_session, artifact, tag, repository, namespace CASCADE`,
+    );
+  });
+
+  afterAll(async () => {
+    const { db } = getTestDb();
+    await db.execute(
+      sql`TRUNCATE TABLE upload_session, artifact, tag, repository, namespace CASCADE`,
+    );
+    await db.execute(
+      sql`ALTER TABLE tag ADD CONSTRAINT tag_artifact_in_repository_fk FOREIGN KEY (artifact_id, repository_id) REFERENCES artifact (id, repository_id) ON DELETE CASCADE`,
     );
   });
 
@@ -272,5 +359,44 @@ describe("registry reads resolve a tag inside its own repository", () => {
       expect(res.status).toBe(404);
       expect(await res.text()).not.toContain("org-a");
     }
+  });
+
+  test("the cargo index lists no crate of another repository through a crossed tag", async () => {
+    const { db } = getTestDb();
+    const { repoB, artifactA, artifactB } = await seed();
+    await db.insert(cargoMetadataTable).values({
+      artifactId: artifactB.id,
+      name: repoB.name,
+      vers: "1.0.0",
+      cksum: "cafef00d",
+      deps: [],
+    });
+    await db
+      .insert(tagTable)
+      .values({ repositoryId: repoB.id, artifactId: artifactB.id, name: "1.0.0" });
+    await db.insert(cargoMetadataTable).values({
+      artifactId: artifactA.id,
+      name: "secretcrate",
+      vers: "9.9.9",
+      cksum: "deadbeef",
+      deps: [{ name: "org-a-internal-dep", req: "^1" }],
+    });
+    await db
+      .insert(tagTable)
+      .values({ repositoryId: repoB.id, artifactId: artifactA.id, name: "9.9.9" });
+
+    const set: { status?: number } = {};
+    const res = await indexLookup(
+      "library",
+      cratePrefix(repoB.name),
+      repoB.name,
+      set,
+    );
+    const body = res instanceof Response ? await res.text() : String(res);
+
+    expect(set.status).toBeUndefined();
+    expect(body).toContain('"vers":"1.0.0"');
+    expect(body).not.toContain("secretcrate");
+    expect(body).not.toContain("9.9.9");
   });
 });

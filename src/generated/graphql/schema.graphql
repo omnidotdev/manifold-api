@@ -2229,22 +2229,6 @@ type Mutation {
     input: UpdateNamespaceByNameInput!
   ): UpdateNamespacePayload
 
-  """Updates a single `Artifact` using its globally unique id and a patch."""
-  updateArtifactById(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: UpdateArtifactByIdInput!
-  ): UpdateArtifactPayload
-
-  """Updates a single `Artifact` using a unique key and a patch."""
-  updateArtifact(
-    """
-    The exclusive input argument for this mutation. An object type, make sure to see documentation for this object’s fields.
-    """
-    input: UpdateArtifactInput!
-  ): UpdateArtifactPayload
-
   """
   Updates a single `Repository` using its globally unique id and a patch.
   """
@@ -2377,7 +2361,6 @@ input TagInput {
   repositoryId: UUID!
   artifactId: UUID!
   name: String!
-  createdAt: Datetime
   updatedAt: Datetime
 }
 
@@ -2422,7 +2405,6 @@ input NamespaceInput {
   organizationId: UUID
   name: String!
   description: String
-  createdAt: Datetime
   updatedAt: Datetime
 }
 
@@ -2470,7 +2452,6 @@ input ArtifactInput {
   mediaType: String!
   content: String
   subject: String
-  createdAt: Datetime
 }
 
 """The output of our create `Repository` mutation."""
@@ -2517,7 +2498,6 @@ input RepositoryInput {
   artifactType: String!
   isPublic: Boolean
   downloadCount: BigInt
-  createdAt: Datetime
   updatedAt: Datetime
 }
 
@@ -2565,11 +2545,9 @@ input UpdateTagByIdInput {
 
 """Represents an update to a `Tag`. Fields that are set will be updated."""
 input TagPatch {
-  rowId: UUID
   repositoryId: UUID
   artifactId: UUID
   name: String
-  createdAt: Datetime
   updatedAt: Datetime
 }
 
@@ -2634,10 +2612,8 @@ input UpdateNamespaceByIdInput {
 Represents an update to a `Namespace`. Fields that are set will be updated.
 """
 input NamespacePatch {
-  rowId: UUID
   name: String
   description: String
-  createdAt: Datetime
   updatedAt: Datetime
 }
 
@@ -2669,75 +2645,6 @@ input UpdateNamespaceByNameInput {
   An object where the defined keys will be set on the `Namespace` being updated.
   """
   patch: NamespacePatch!
-}
-
-"""The output of our update `Artifact` mutation."""
-type UpdateArtifactPayload {
-  """
-  The exact same `clientMutationId` that was provided in the mutation input,
-  unchanged and unused. May be used by a client to track mutations.
-  """
-  clientMutationId: String
-
-  """The `Artifact` that was updated by this mutation."""
-  artifact: Artifact
-
-  """
-  Our root query field type. Allows us to run any query from our mutation payload.
-  """
-  query: Query
-
-  """An edge for our `Artifact`. May be used by Relay 1."""
-  artifactEdge(
-    """The method to use when ordering `Artifact`."""
-    orderBy: [ArtifactOrderBy!]! = [PRIMARY_KEY_ASC]
-  ): ArtifactEdge
-}
-
-"""All input for the `updateArtifactById` mutation."""
-input UpdateArtifactByIdInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-
-  """
-  The globally unique `ID` which will identify a single `Artifact` to be updated.
-  """
-  id: ID!
-
-  """
-  An object where the defined keys will be set on the `Artifact` being updated.
-  """
-  patch: ArtifactPatch!
-}
-
-"""
-Represents an update to a `Artifact`. Fields that are set will be updated.
-"""
-input ArtifactPatch {
-  rowId: UUID
-  size: BigInt
-  mediaType: String
-  content: String
-  subject: String
-  createdAt: Datetime
-}
-
-"""All input for the `updateArtifact` mutation."""
-input UpdateArtifactInput {
-  """
-  An arbitrary string value with no semantic meaning. Will be included in the
-  payload verbatim. May be used to track mutations by the client.
-  """
-  clientMutationId: String
-  rowId: UUID!
-
-  """
-  An object where the defined keys will be set on the `Artifact` being updated.
-  """
-  patch: ArtifactPatch!
 }
 
 """The output of our update `Repository` mutation."""
@@ -2786,14 +2693,12 @@ input UpdateRepositoryByIdInput {
 Represents an update to a `Repository`. Fields that are set will be updated.
 """
 input RepositoryPatch {
-  rowId: UUID
   namespaceId: UUID
   name: String
   description: String
   artifactType: String
   isPublic: Boolean
   downloadCount: BigInt
-  createdAt: Datetime
   updatedAt: Datetime
 }
 

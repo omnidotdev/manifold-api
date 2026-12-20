@@ -15,6 +15,20 @@
       "when": 1794158493943,
       "tag": "0001_big_killraven",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797735417219,
+      "tag": "0002_artifact_id_repository_id_unique",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797735417654,
+      "tag": "0003_tag_artifact_in_repository_fk",
+      "breakpoints": true
     }
   ]
 }

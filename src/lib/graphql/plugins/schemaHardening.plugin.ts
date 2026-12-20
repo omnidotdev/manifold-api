@@ -7,6 +7,15 @@ import { jsonPgSmartTags } from "postgraphile/utils";
 const HIDDEN = { tags: { behavior: "-*" } } as const;
 
 /**
+ * Columns the caller never sets: creation time comes from the database, and a
+ * row keeps its id for life
+ */
+const SERVER_COLUMNS = {
+  id: { tags: { behavior: "-attribute:update" } },
+  created_at: { tags: { behavior: "-attribute:insert -attribute:update" } },
+} as const;
+
+/**
  * Re-enable the generated create/update/delete mutations that the preset's
  * fail-closed `defaultBehavior` removes. Only tables the dashboard writes
  * through GraphQL opt back in, and every one of them is checked by the
@@ -14,6 +23,7 @@ const HIDDEN = { tags: { behavior: "-*" } } as const;
  */
 const WRITABLE = {
   tags: { behavior: "+resource:insert +resource:update +resource:delete" },
+  attribute: SERVER_COLUMNS,
 } as const;
 
 /**
@@ -25,27 +35,39 @@ const WRITABLE = {
 const NAMESPACE = {
   ...WRITABLE,
   attribute: {
+    ...SERVER_COLUMNS,
     organization_id: { tags: { behavior: "-attribute:update" } },
   },
 } as const;
 
 /**
  * The artifact table: the dashboard creates artifacts with inline content and
- * deletes them, never edits one. Its repository is fixed at create (a tag
- * names an artifact of its own repository, so moving one would strand its
- * tags), and its digest and storage path are fixed too: blobs are stored by
- * digest across all repositories, so a rewritable digest or storage path
- * would point an artifact at bytes uploaded to another repository. Only the
- * registry upload paths set a storage path
+ * deletes them, and never edits one, so there is no update. Blobs are stored
+ * by digest across all repositories, so a caller-set storage path would point
+ * an artifact at bytes uploaded to another repository; only the registry
+ * upload paths set one. The `(id, repository_id)` unique exists only as the
+ * target of the tag foreign key, so it adds no lookup field
  */
 const ARTIFACT = {
-  ...WRITABLE,
+  tags: { behavior: "+resource:insert -resource:update +resource:delete" },
   attribute: {
-    repository_id: { tags: { behavior: "-attribute:update" } },
-    digest: { tags: { behavior: "-attribute:update" } },
-    storage_path: {
-      tags: { behavior: "-attribute:insert -attribute:update" },
-    },
+    ...SERVER_COLUMNS,
+    storage_path: { tags: { behavior: "-attribute:insert" } },
+  },
+  constraint: {
+    artifact_id_repository_id_unique: { tags: { behavior: "-*" } },
+  },
+} as const;
+
+/**
+ * The tag table: writable. Its `(artifact_id, repository_id)` foreign key
+ * only keeps a tag's artifact in the tag's repository; `Tag.artifact` already
+ * covers the relation, so the composite one adds no fields
+ */
+const TAG = {
+  ...WRITABLE,
+  constraint: {
+    tag_artifact_in_repository_fk: { tags: { behavior: "-*" } },
   },
 } as const;
 
@@ -83,7 +105,7 @@ export const SchemaHardeningPlugin = jsonPgSmartTags(
         namespace: NAMESPACE,
         repository: WRITABLE,
         artifact: ARTIFACT,
-        tag: WRITABLE,
+        tag: TAG,
       },
     },
   },

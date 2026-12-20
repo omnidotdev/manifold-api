@@ -19,6 +19,9 @@
  * `selectAuth` never sees, so relation filters are turned off
  * (`NoRelationFiltersPlugin`).
  *
+ * An API token sees private rows only inside the namespace (and optionally the
+ * repository) it is bound to, even within a workspace it belongs to.
+ *
  * The caller's org ids come from the observer already on the Grafast context
  * (set by the authentication plugin), so there is no separate context field to
  * keep in sync. The Relay `node(id)` accessor and the `*ById` fields are
@@ -41,55 +44,97 @@
 
 import { TYPES, listOfCodec } from "postgraphile/@dataplan/pg";
 import { context, lambda } from "postgraphile/grafast";
+import { sql } from "postgraphile/pg-sql2";
 
 import { protectRoutes } from "lib/config/env.config";
+import { isTokenObserver } from "lib/graphql/createGraphqlContext";
 
 import type { Step } from "grafast";
 import type { ContextObserver } from "lib/graphql/createGraphqlContext";
 import type { PgSelectStep } from "postgraphile/@dataplan/pg";
+import type { SQL } from "postgraphile/pg-sql2";
 
 /** uuid[] codec for binding the caller's org ids as a SQL placeholder. */
 const uuidArrayCodec = listOfCodec(TYPES.uuid);
 
-/** The caller's org ids, derived from the observer on the context. */
-const orgIdsPlaceholder = (select: PgSelectStep) => {
-  const orgIds = lambda(
-    context().get("observer") as Step,
-    (observer: ContextObserver | null) => observer?.organizations ?? [],
-  );
-  return select.placeholder(orgIds as Step, uuidArrayCodec);
+/**
+ * What the caller may see privately: their org ids, and for an API token the
+ * namespace (and optionally the repository) it is bound to. A token sees
+ * private rows only inside its binding, even in a workspace it belongs to;
+ * a signed-in user has no binding (both null)
+ */
+interface Caller {
+  orgIds: SQL;
+  namespaceId: SQL;
+  repositoryId: SQL;
+}
+
+const callerPlaceholders = (select: PgSelectStep): Caller => {
+  const $observer = context().get("observer") as Step;
+  const binding = (observer: ContextObserver | null) =>
+    isTokenObserver(observer) ? observer : null;
+  return {
+    orgIds: select.placeholder(
+      lambda(
+        $observer,
+        (observer: ContextObserver | null) => observer?.organizations ?? [],
+      ) as Step,
+      uuidArrayCodec,
+    ),
+    namespaceId: select.placeholder(
+      lambda(
+        $observer,
+        (observer: ContextObserver | null) =>
+          binding(observer)?.namespaceId ?? null,
+      ) as Step,
+      TYPES.uuid,
+    ),
+    repositoryId: select.placeholder(
+      lambda(
+        $observer,
+        (observer: ContextObserver | null) =>
+          binding(observer)?.repositoryId ?? null,
+      ) as Step,
+      TYPES.uuid,
+    ),
+  };
 };
 
 /** A read rule, applied to every select of its table */
 type SelectAuth = ($select: PgSelectStep) => void;
 
 /**
+ * The repository row `repository` (a SQL alias) is visible to the caller: it
+ * is public, or its namespace belongs to one of the caller's orgs and, for a
+ * token, it lies inside the token's binding
+ */
+const repositoryVisible = (repository: SQL, caller: Caller): SQL =>
+  sql`(${repository}.${sql.identifier("is_public")} or (exists (select 1 from ${sql.identifier("namespace")} as n where n.${sql.identifier("id")} = ${repository}.${sql.identifier("namespace_id")} and n.${sql.identifier("organization_id")} = any (${caller.orgIds})) and (${caller.namespaceId}::uuid is null or ${repository}.${sql.identifier("namespace_id")} = ${caller.namespaceId}) and (${caller.repositoryId}::uuid is null or ${repository}.${sql.identifier("id")} = ${caller.repositoryId})))`;
+
+/**
  * Scope `repository` rows to public rows plus rows whose owning namespace
- * belongs to one of the caller's orgs.
+ * belongs to one of the caller's orgs (for a token, only inside its binding).
  */
 const repositoryAuth: SelectAuth = ($select) => {
   if (!protectRoutes) return;
 
-  const placeholder = orgIdsPlaceholder($select);
-  $select.where(
-    ({ sql }) =>
-      sql`${$select.alias}.${sql.identifier("is_public")} or exists (select 1 from ${sql.identifier("namespace")} as n where n.${sql.identifier("id")} = ${$select.alias}.${sql.identifier("namespace_id")} and n.${sql.identifier("organization_id")} = any (${placeholder}))`,
-  );
+  const caller = callerPlaceholders($select);
+  $select.where(() => repositoryVisible($select.alias, caller));
 };
 
 /**
- * Scope `namespace` rows to orgs the caller belongs to, plus namespaces that
- * own at least one public repository (so a public repo remains browsable
- * through its namespace; the namespace's private repositories stay hidden by
- * the repository rule).
+ * Scope `namespace` rows to orgs the caller belongs to (for a token, only its
+ * own namespace), plus namespaces that own at least one public repository (so
+ * a public repo remains browsable through its namespace; the namespace's
+ * private repositories stay hidden by the repository rule).
  */
 const namespaceAuth: SelectAuth = ($select) => {
   if (!protectRoutes) return;
 
-  const placeholder = orgIdsPlaceholder($select);
+  const caller = callerPlaceholders($select);
   $select.where(
-    ({ sql }) =>
-      sql`${$select.alias}.${sql.identifier("organization_id")} = any (${placeholder}) or exists (select 1 from ${sql.identifier("repository")} as r where r.${sql.identifier("namespace_id")} = ${$select.alias}.${sql.identifier("id")} and r.${sql.identifier("is_public")})`,
+    () =>
+      sql`(${$select.alias}.${sql.identifier("organization_id")} = any (${caller.orgIds}) and (${caller.namespaceId}::uuid is null or ${$select.alias}.${sql.identifier("id")} = ${caller.namespaceId})) or exists (select 1 from ${sql.identifier("repository")} as r where r.${sql.identifier("namespace_id")} = ${$select.alias}.${sql.identifier("id")} and r.${sql.identifier("is_public")})`,
   );
 };
 
@@ -103,10 +148,10 @@ const repositoryChildAuth =
   ($select) => {
     if (!protectRoutes) return;
 
-    const placeholder = orgIdsPlaceholder($select);
+    const caller = callerPlaceholders($select);
     $select.where(
-      ({ sql }) =>
-        sql`exists (select 1 from ${sql.identifier("repository")} as r where r.${sql.identifier("id")} = ${$select.alias}.${sql.identifier(foreignKey)} and (r.${sql.identifier("is_public")} or exists (select 1 from ${sql.identifier("namespace")} as n where n.${sql.identifier("id")} = r.${sql.identifier("namespace_id")} and n.${sql.identifier("organization_id")} = any (${placeholder}))))`,
+      () =>
+        sql`exists (select 1 from ${sql.identifier("repository")} as r where r.${sql.identifier("id")} = ${$select.alias}.${sql.identifier(foreignKey)} and ${repositoryVisible(sql.identifier("r"), caller)})`,
     );
   };
 
@@ -120,10 +165,10 @@ const artifactChildAuth =
   ($select) => {
     if (!protectRoutes) return;
 
-    const placeholder = orgIdsPlaceholder($select);
+    const caller = callerPlaceholders($select);
     $select.where(
-      ({ sql }) =>
-        sql`exists (select 1 from ${sql.identifier("artifact")} as a join ${sql.identifier("repository")} as r on r.${sql.identifier("id")} = a.${sql.identifier("repository_id")} where a.${sql.identifier("id")} = ${$select.alias}.${sql.identifier(foreignKey)} and (r.${sql.identifier("is_public")} or exists (select 1 from ${sql.identifier("namespace")} as n where n.${sql.identifier("id")} = r.${sql.identifier("namespace_id")} and n.${sql.identifier("organization_id")} = any (${placeholder}))))`,
+      () =>
+        sql`exists (select 1 from ${sql.identifier("artifact")} as a join ${sql.identifier("repository")} as r on r.${sql.identifier("id")} = a.${sql.identifier("repository_id")} where a.${sql.identifier("id")} = ${$select.alias}.${sql.identifier(foreignKey)} and ${repositoryVisible(sql.identifier("r"), caller)})`,
     );
   };
 

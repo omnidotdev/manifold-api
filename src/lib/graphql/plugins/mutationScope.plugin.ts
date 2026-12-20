@@ -203,7 +203,6 @@ const RESOLVERS: Record<string, TargetResolver> = {
 
   createArtifact: (db, input) =>
     orgOfRepository(db, asRecord(input.artifact).repositoryId as string),
-  updateArtifact: (db, input) => orgOfArtifact(db, input.rowId as string),
   deleteArtifact: (db, input) => orgOfArtifact(db, input.rowId as string),
 
   createTag: (db, input) =>
@@ -254,16 +253,14 @@ const ORG_REQUIRED_MUTATIONS = new Set(["createNamespace"]);
 
 /**
  * Ownership-moving patch fields. An update that repoints a row's owning parent
- * (a repository into another namespace, an artifact or tag onto another
- * repository) must land in an org the caller also belongs to, or it would
- * plant or transfer rows across tenants. A namespace's own organization is
+ * (a repository into another namespace, a tag onto another repository) must
+ * land in an org the caller also belongs to, or it would plant or transfer
+ * rows across tenants. A namespace's own organization is
  * never patchable (see the namespace org guard below)
  */
 const PATCH_TARGETS: Record<string, TargetResolver> = {
   updateRepository: (db, input) =>
     orgOfNamespace(db, asRecord(input.patch).namespaceId as string),
-  updateArtifact: (db, input) =>
-    orgOfRepository(db, asRecord(input.patch).repositoryId as string),
   updateTag: (db, input) =>
     orgOfRepository(db, asRecord(input.patch).repositoryId as string),
 };
