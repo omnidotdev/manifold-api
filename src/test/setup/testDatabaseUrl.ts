@@ -15,7 +15,13 @@
  */
 
 import packageJson from "../../../package.json";
-import { currentOwner, ownerLabels } from "./containerOwner";
+import {
+  DOCKER_TIMEOUT_MS,
+  currentOwner,
+  describeDockerFailure,
+  ownerLabels,
+  startReaper,
+} from "./containerOwner";
 import {
   PUBLISH_POSTGRES_ON_LOOPBACK,
   readPublishedPort,
@@ -48,12 +54,23 @@ export const POSTGRES_DB = `${slug.replaceAll("-", "_")}_test`;
 const POSTGRES_IMAGE = "postgres:16-alpine";
 
 /**
+ * How long `docker run` may take. Longer than other docker commands, since
+ * the first run on a machine pulls the image
+ */
+const DOCKER_RUN_TIMEOUT_MS = 300_000;
+
+/** Remove a container by ID or by this run's unique name, bounded */
+const removeContainer = (idOrName: string): void => {
+  Bun.spawnSync({
+    cmd: ["docker", "rm", "-f", idOrName],
+    timeout: DOCKER_TIMEOUT_MS,
+  });
+};
+
+/**
  * Start this run's container, publishing Postgres on a loopback port Docker
- * picks, and return its ID. A reaper removes it once this process exits,
- * however it exits: `bun test` emits no `exit` event, and a hook that times
- * out or a killed run skips the preload's teardown. Reaper limits: Ctrl-C
- * kills the whole process group, the reaper included, and a pid reused within
- * its ~1s poll keeps it waiting on the new process
+ * picks, and return its ID. A detached reaper removes it once this process
+ * exits, however it exits (see startReaper)
  */
 const startContainer = (): string => {
   const result = Bun.spawnSync({
@@ -78,29 +95,23 @@ const startContainer = (): string => {
       "POSTGRES_HOST_AUTH_METHOD=trust",
       POSTGRES_IMAGE,
     ],
+    timeout: DOCKER_RUN_TIMEOUT_MS,
   });
 
   // The ID `docker run -d` printed names exactly this run's container, so
   // teardown never touches another run's database
   const containerId = result.stdout.toString().trim();
-  if (result.exitCode !== 0 || !/^[0-9a-f]{12,64}$/.test(containerId)) {
-    // A failed `docker run -d` can still leave the container behind (stuck in
-    // `created`, which the orphan cleanup never removes). The name is unique
-    // to this run, so removing by it is safe
-    Bun.spawnSync({ cmd: ["docker", "rm", "-f", CONTAINER_NAME] });
+  if (result.exitCode !== 0 || !/^[0-9a-f]{64}$/.test(containerId)) {
+    // A failed or timed-out `docker run -d` can still leave the container
+    // behind (stuck in `created`, which the orphan cleanup only removes once
+    // it expires). The name is unique to this run, so removing by it is safe
+    removeContainer(CONTAINER_NAME);
     throw new Error(
-      `Failed to start PostgreSQL container: ${result.stderr.toString() || JSON.stringify(containerId)}`,
+      `Failed to start PostgreSQL container: docker run ${describeDockerFailure(result, DOCKER_RUN_TIMEOUT_MS)}`,
     );
   }
 
-  Bun.spawn({
-    cmd: [
-      "sh",
-      "-c",
-      `while kill -0 ${process.pid} 2>/dev/null; do sleep 1; done; docker rm -f ${containerId} >/dev/null 2>&1`,
-    ],
-    stdio: ["ignore", "ignore", "ignore"],
-  }).unref();
+  startReaper(containerId);
 
   return containerId;
 };
@@ -114,7 +125,7 @@ export const POSTGRES_PORT = String(
     try {
       return readPublishedPort(CONTAINER_ID);
     } catch (error) {
-      Bun.spawnSync({ cmd: ["docker", "rm", "-f", CONTAINER_ID] });
+      removeContainer(CONTAINER_ID);
       throw error;
     }
   })(),

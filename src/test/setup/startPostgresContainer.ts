@@ -2,11 +2,7 @@
 // @see https://github.com/testcontainers/testcontainers-node/issues/807
 // The issue is marked resolved but still hangs with Bun as of testcontainers v11.11.0
 
-import {
-  OWNER_LABEL_SUFFIXES,
-  currentOwner,
-  isOrphanedContainer,
-} from "./containerOwner";
+import { DOCKER_TIMEOUT_MS, sweepOrphanedContainers } from "./containerOwner";
 import {
   POSTGRES_CONTAINER_PORT,
   assertContainerRunning,
@@ -22,6 +18,8 @@ import {
   TEST_DATABASE_URL,
 } from "./testDatabaseUrl";
 
+import type { SweepDeps } from "./containerOwner";
+
 interface PostgresContainer {
   getConnectionUri: () => string;
   stop: () => Promise<void>;
@@ -36,9 +34,15 @@ interface PostgresContainer {
 let container: PostgresContainer | null = {
   getConnectionUri: () => TEST_DATABASE_URL,
   stop: async () => {
-    Bun.spawnSync({ cmd: ["docker", "rm", "-f", CONTAINER_ID] });
+    Bun.spawnSync({
+      cmd: ["docker", "rm", "-f", CONTAINER_ID],
+      timeout: DOCKER_TIMEOUT_MS,
+    });
   },
 };
+
+/** How long one readiness probe may take before it counts as failed */
+const READINESS_PROBE_TIMEOUT_MS = 10_000;
 
 /**
  * Wait for PostgreSQL to be ready to accept connections.
@@ -46,7 +50,9 @@ let container: PostgresContainer | null = {
  * this run's container, by ID, and go over TCP: the image's entrypoint first
  * runs a socket-only server to initialize the database, then restarts it, so
  * a socket check can pass before the server the tests connect to is up. A
- * container that exits fails the wait at once instead of timing out
+ * container that exits fails the wait at once instead of timing out: every
+ * failed probe checks the container is still running, outside any try, so
+ * that failure always propagates
  */
 const waitForPostgres = async (
   containerId: string,
@@ -56,6 +62,8 @@ const waitForPostgres = async (
 ): Promise<void> => {
   const startTime = Date.now();
 
+  // Each probe is bounded, so a stalled `docker exec` counts as a failed
+  // probe instead of outliving the deadline
   const check = (cmd: string[]): boolean =>
     Bun.spawnSync({
       cmd: [
@@ -72,6 +80,7 @@ const waitForPostgres = async (
         "-p",
         String(POSTGRES_CONTAINER_PORT),
       ],
+      timeout: READINESS_PROBE_TIMEOUT_MS,
     }).exitCode === 0;
 
   // Wait for pg_isready, then verify with an actual query
@@ -87,80 +96,29 @@ const waitForPostgres = async (
   }
 };
 
-/** Whether a process with this pid is still running */
-const isProcessAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-
-    return true;
-  } catch (error) {
-    // EPERM: the process exists but belongs to another user
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 /**
  * Clean up this repo's test containers left behind by runs that have exited.
- * Only containers that have exited or died, and running ones whose owner is
- * verifiably gone (started on this host, in this pid namespace, since this
- * boot, by a pid no longer running), are removed, so concurrent runs keep
- * their databases even when they share the Docker daemon from another machine
- * or pid namespace (see containerOwner)
+ * Only containers that have exited or died, ones past their expires-at label,
+ * and running ones whose owner is verifiably gone (started on this host, in
+ * this pid namespace, since this boot, by a pid no longer running), are
+ * removed, so concurrent runs keep their databases even when they share the
+ * Docker daemon from another machine or pid namespace (see containerOwner).
+ * Returns the IDs `docker rm` reported removing
  */
-export const cleanupOrphanedContainers = async (): Promise<void> => {
+export const cleanupOrphanedContainers = async (
+  deps: SweepDeps = {},
+): Promise<string[]> => {
   try {
-    const result = Bun.spawnSync({
-      cmd: [
-        "docker",
-        "ps",
-        "-a",
-        "--filter",
-        `label=${CONTAINER_LABEL}`,
-        "--format",
-        [
-          "{{.ID}}",
-          "{{.State}}",
-          `{{.Label "${CONTAINER_LABEL}"}}`,
-          ...Object.values(OWNER_LABEL_SUFFIXES).map(
-            (suffix) => `{{.Label "${CONTAINER_LABEL}.${suffix}"}}`,
-          ),
-        ].join("\t"),
-      ],
-    });
+    const removed = sweepOrphanedContainers(CONTAINER_LABEL, deps);
 
-    const self = currentOwner();
-    const orphanIds = result.stdout
-      .toString()
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => {
-        const [
-          id = "",
-          state = "",
-          pid = "",
-          host = "",
-          pidNamespace = "",
-          bootId = "",
-        ] = line.split("\t");
-        return { id, state, pid, host, pidNamespace, bootId };
-      })
-      .filter(
-        (container) =>
-          container.id && isOrphanedContainer(container, self, isProcessAlive),
-      )
-      .map((container) => container.id);
-
-    if (orphanIds.length > 0) {
-      console.log(
-        `[preload] Removing ${orphanIds.length} orphaned container(s)...`,
-      );
-      Bun.spawnSync({
-        cmd: ["docker", "rm", "-f", ...orphanIds],
-      });
+    if (removed.length > 0) {
+      console.log(`[preload] Removed ${removed.length} orphaned container(s)`);
     }
+
+    return removed;
   } catch {
     // Ignore errors - cleanup is best-effort
+    return [];
   }
 };
 
