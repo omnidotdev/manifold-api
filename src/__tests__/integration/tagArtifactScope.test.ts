@@ -310,6 +310,38 @@ describe("an artifact's storage and timestamps are set by the server", () => {
 
     expect(result.errors?.[0]?.message).toContain("createdAt");
   });
+
+  test("a create takes no client-chosen rowId", async () => {
+    const { repoB, artifactB } = await seed();
+
+    const result = await orgBClient().execute(CREATE_TAG, {
+      input: {
+        tag: {
+          rowId: "00000000-0000-0000-0000-0000000000aa",
+          repositoryId: repoB.id,
+          artifactId: artifactB.id,
+          name: "v1",
+        },
+      },
+    });
+
+    expect(result.errors?.[0]?.message).toContain("rowId");
+  });
+
+  test("a repository's download count is not an input", async () => {
+    const { repoB } = await seed();
+
+    const result = await orgBClient().execute(
+      /* GraphQL */ `
+        mutation ($input: UpdateRepositoryInput!) {
+          updateRepository(input: $input) { repository { rowId } }
+        }
+      `,
+      { input: { rowId: repoB.id, patch: { downloadCount: "0" } } },
+    );
+
+    expect(result.errors?.[0]?.message).toContain("downloadCount");
+  });
 });
 
 /**

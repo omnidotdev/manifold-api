@@ -7,11 +7,11 @@ import { jsonPgSmartTags } from "postgraphile/utils";
 const HIDDEN = { tags: { behavior: "-*" } } as const;
 
 /**
- * Columns the caller never sets: creation time comes from the database, and a
- * row keeps its id for life
+ * Columns the caller never sets: ids and creation time come from the database,
+ * and a row keeps its id for life
  */
 const SERVER_COLUMNS = {
-  id: { tags: { behavior: "-attribute:update" } },
+  id: { tags: { behavior: "-attribute:insert -attribute:update" } },
   created_at: { tags: { behavior: "-attribute:insert -attribute:update" } },
 } as const;
 
@@ -37,6 +37,20 @@ const NAMESPACE = {
   attribute: {
     ...SERVER_COLUMNS,
     organization_id: { tags: { behavior: "-attribute:update" } },
+  },
+} as const;
+
+/**
+ * The repository table: writable. Its download count is kept by the registry
+ * on each pull, never set by a caller
+ */
+const REPOSITORY = {
+  ...WRITABLE,
+  attribute: {
+    ...SERVER_COLUMNS,
+    download_count: {
+      tags: { behavior: "-attribute:insert -attribute:update" },
+    },
   },
 } as const;
 
@@ -103,7 +117,7 @@ export const SchemaHardeningPlugin = jsonPgSmartTags(
         api_token: HIDDEN,
         // Tenant tables the dashboard creates, edits and deletes
         namespace: NAMESPACE,
-        repository: WRITABLE,
+        repository: REPOSITORY,
         artifact: ARTIFACT,
         tag: TAG,
       },
