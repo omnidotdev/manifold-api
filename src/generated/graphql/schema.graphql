@@ -47,9 +47,6 @@ type Query implements Node {
   """Get a single `CargoMetadatum`."""
   cargoMetadatum(rowId: UUID!): CargoMetadatum
 
-  """Get a single `ApiToken`."""
-  apiToken(rowId: UUID!): ApiToken
-
   """Get a single `PypiMetadatum`."""
   pypiMetadatum(rowId: UUID!): PypiMetadatum
 
@@ -427,40 +424,6 @@ type Query implements Node {
     orderBy: [CargoMetadatumOrderBy!] = [PRIMARY_KEY_ASC]
   ): CargoMetadatumConnection
 
-  """Reads and enables pagination through a set of `ApiToken`."""
-  apiTokens(
-    """Only read the first `n` values of the set."""
-    first: Int
-
-    """Only read the last `n` values of the set."""
-    last: Int
-
-    """
-    Skip the first `n` values from our `after` cursor, an alternative to cursor
-    based pagination. May not be used with `last`.
-    """
-    offset: Int
-
-    """Read all values in the set before (above) this cursor."""
-    before: Cursor
-
-    """Read all values in the set after (below) this cursor."""
-    after: Cursor
-
-    """
-    A condition to be used in determining which values should be returned by the collection.
-    """
-    condition: ApiTokenCondition
-
-    """
-    A filter to be used in determining which values should be returned by the collection.
-    """
-    filter: ApiTokenFilter
-
-    """The method to use when ordering `ApiToken`."""
-    orderBy: [ApiTokenOrderBy!] = [PRIMARY_KEY_ASC]
-  ): ApiTokenConnection
-
   """Reads and enables pagination through a set of `PypiMetadatum`."""
   pypiMetadata(
     """Only read the first `n` values of the set."""
@@ -766,40 +729,6 @@ type Repository implements Node {
   """Reads a single `Namespace` that is related to this `Repository`."""
   namespace: Namespace
 
-  """Reads and enables pagination through a set of `ApiToken`."""
-  apiTokens(
-    """Only read the first `n` values of the set."""
-    first: Int
-
-    """Only read the last `n` values of the set."""
-    last: Int
-
-    """
-    Skip the first `n` values from our `after` cursor, an alternative to cursor
-    based pagination. May not be used with `last`.
-    """
-    offset: Int
-
-    """Read all values in the set before (above) this cursor."""
-    before: Cursor
-
-    """Read all values in the set after (below) this cursor."""
-    after: Cursor
-
-    """
-    A condition to be used in determining which values should be returned by the collection.
-    """
-    condition: ApiTokenCondition
-
-    """
-    A filter to be used in determining which values should be returned by the collection.
-    """
-    filter: ApiTokenFilter
-
-    """The method to use when ordering `ApiToken`."""
-    orderBy: [ApiTokenOrderBy!] = [PRIMARY_KEY_ASC]
-  ): ApiTokenConnection!
-
   """Reads and enables pagination through a set of `Artifact`."""
   artifacts(
     """Only read the first `n` values of the set."""
@@ -915,40 +844,6 @@ type Namespace implements Node {
   createdAt: Datetime
   updatedAt: Datetime
 
-  """Reads and enables pagination through a set of `ApiToken`."""
-  apiTokens(
-    """Only read the first `n` values of the set."""
-    first: Int
-
-    """Only read the last `n` values of the set."""
-    last: Int
-
-    """
-    Skip the first `n` values from our `after` cursor, an alternative to cursor
-    based pagination. May not be used with `last`.
-    """
-    offset: Int
-
-    """Read all values in the set before (above) this cursor."""
-    before: Cursor
-
-    """Read all values in the set after (below) this cursor."""
-    after: Cursor
-
-    """
-    A condition to be used in determining which values should be returned by the collection.
-    """
-    condition: ApiTokenCondition
-
-    """
-    A filter to be used in determining which values should be returned by the collection.
-    """
-    filter: ApiTokenFilter
-
-    """The method to use when ordering `ApiToken`."""
-    orderBy: [ApiTokenOrderBy!] = [PRIMARY_KEY_ASC]
-  ): ApiTokenConnection!
-
   """Reads and enables pagination through a set of `Repository`."""
   repositories(
     """Only read the first `n` values of the set."""
@@ -984,57 +879,30 @@ type Namespace implements Node {
   ): RepositoryConnection!
 }
 
-"""A connection to a list of `ApiToken` values."""
-type ApiTokenConnection {
-  """A list of `ApiToken` objects."""
-  nodes: [ApiToken]!
+"""A connection to a list of `Repository` values."""
+type RepositoryConnection {
+  """A list of `Repository` objects."""
+  nodes: [Repository]!
 
   """
-  A list of edges which contains the `ApiToken` and cursor to aid in pagination.
+  A list of edges which contains the `Repository` and cursor to aid in pagination.
   """
-  edges: [ApiTokenEdge]!
+  edges: [RepositoryEdge]!
 
   """Information to aid in pagination."""
   pageInfo: PageInfo!
 
-  """The count of *all* `ApiToken` you could get from the connection."""
+  """The count of *all* `Repository` you could get from the connection."""
   totalCount: Int!
 }
 
-type ApiToken implements Node {
-  """
-  A globally unique identifier. Can be used in various places throughout the system to identify this single value.
-  """
-  id: ID!
-  rowId: UUID!
-  name: String!
-  tokenHash: String!
-  tokenPrefix: String!
-  namespaceId: UUID!
-  repositoryId: UUID
-  scope: String!
-  createdBy: String!
-  description: String
-  isActive: Boolean!
-  expiresAt: Datetime
-  lastUsedAt: Datetime
-  createdAt: Datetime
-  updatedAt: Datetime
-
-  """Reads a single `Namespace` that is related to this `ApiToken`."""
-  namespace: Namespace
-
-  """Reads a single `Repository` that is related to this `ApiToken`."""
-  repository: Repository
-}
-
-"""A `ApiToken` edge in the connection."""
-type ApiTokenEdge {
+"""A `Repository` edge in the connection."""
+type RepositoryEdge {
   """A cursor for use in pagination."""
   cursor: Cursor
 
-  """The `ApiToken` at the end of the edge."""
-  node: ApiToken
+  """The `Repository` at the end of the edge."""
+  node: Repository
 }
 
 """A location in a connection that can be used for resuming pagination."""
@@ -1056,74 +924,47 @@ type PageInfo {
 }
 
 """
-A condition to be used against `ApiToken` object types. All fields are tested
+A condition to be used against `Repository` object types. All fields are tested
 for equality and combined with a logical ‘and.’
 """
-input ApiTokenCondition {
+input RepositoryCondition {
   """Checks for equality with the object’s `rowId` field."""
   rowId: UUID
-
-  """Checks for equality with the object’s `tokenHash` field."""
-  tokenHash: String
-
-  """Checks for equality with the object’s `tokenPrefix` field."""
-  tokenPrefix: String
 
   """Checks for equality with the object’s `namespaceId` field."""
   namespaceId: UUID
 
-  """Checks for equality with the object’s `repositoryId` field."""
-  repositoryId: UUID
+  """Checks for equality with the object’s `name` field."""
+  name: String
 
-  """Checks for equality with the object’s `createdBy` field."""
-  createdBy: String
-
-  """Checks for equality with the object’s `isActive` field."""
-  isActive: Boolean
+  """Checks for equality with the object’s `artifactType` field."""
+  artifactType: String
 }
 
 """
-A filter to be used against `ApiToken` object types. All fields are combined with a logical ‘and.’
+A filter to be used against `Repository` object types. All fields are combined with a logical ‘and.’
 """
-input ApiTokenFilter {
+input RepositoryFilter {
   """Filter by the object’s `rowId` field."""
   rowId: UUIDFilter
-
-  """Filter by the object’s `tokenHash` field."""
-  tokenHash: StringFilter
-
-  """Filter by the object’s `tokenPrefix` field."""
-  tokenPrefix: StringFilter
 
   """Filter by the object’s `namespaceId` field."""
   namespaceId: UUIDFilter
 
-  """Filter by the object’s `repositoryId` field."""
-  repositoryId: UUIDFilter
+  """Filter by the object’s `name` field."""
+  name: StringFilter
 
-  """Filter by the object’s `createdBy` field."""
-  createdBy: StringFilter
-
-  """Filter by the object’s `isActive` field."""
-  isActive: BooleanFilter
-
-  """Filter by the object’s `namespace` relation."""
-  namespace: NamespaceFilter
-
-  """Filter by the object’s `repository` relation."""
-  repository: RepositoryFilter
-
-  """A related `repository` exists."""
-  repositoryExists: Boolean
+  """Filter by the object’s `artifactType` field."""
+  artifactType: StringFilter
 
   """Checks for all expressions in this list."""
-  and: [ApiTokenFilter!]
+  and: [RepositoryFilter!]
 
   """Checks for any expressions in this list."""
-  or: [ApiTokenFilter!]
+  or: [RepositoryFilter!]
 
   """Negates the expression."""
-  not: ApiTokenFilter
+  not: RepositoryFilter
 }
 
 """
@@ -1300,729 +1141,6 @@ input StringFilter {
   greaterThanOrEqualToInsensitive: String
 }
 
-"""
-A filter to be used against Boolean fields. All fields are combined with a logical ‘and.’
-"""
-input BooleanFilter {
-  """
-  Is null (if `true` is specified) or is not null (if `false` is specified).
-  """
-  isNull: Boolean
-
-  """Equal to the specified value."""
-  equalTo: Boolean
-
-  """Not equal to the specified value."""
-  notEqualTo: Boolean
-
-  """
-  Not equal to the specified value, treating null like an ordinary value.
-  """
-  distinctFrom: Boolean
-
-  """Equal to the specified value, treating null like an ordinary value."""
-  notDistinctFrom: Boolean
-
-  """Included in the specified list."""
-  in: [Boolean!]
-
-  """Not included in the specified list."""
-  notIn: [Boolean!]
-
-  """Less than the specified value."""
-  lessThan: Boolean
-
-  """Less than or equal to the specified value."""
-  lessThanOrEqualTo: Boolean
-
-  """Greater than the specified value."""
-  greaterThan: Boolean
-
-  """Greater than or equal to the specified value."""
-  greaterThanOrEqualTo: Boolean
-}
-
-"""
-A filter to be used against `Namespace` object types. All fields are combined with a logical ‘and.’
-"""
-input NamespaceFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `organizationId` field."""
-  organizationId: UUIDFilter
-
-  """Filter by the object’s `name` field."""
-  name: StringFilter
-
-  """Filter by the object’s `apiTokens` relation."""
-  apiTokens: NamespaceToManyApiTokenFilter
-
-  """Some related `apiTokens` exist."""
-  apiTokensExist: Boolean
-
-  """Filter by the object’s `repositories` relation."""
-  repositories: NamespaceToManyRepositoryFilter
-
-  """Some related `repositories` exist."""
-  repositoriesExist: Boolean
-
-  """Checks for all expressions in this list."""
-  and: [NamespaceFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [NamespaceFilter!]
-
-  """Negates the expression."""
-  not: NamespaceFilter
-}
-
-"""
-A filter to be used against many `ApiToken` object types. All fields are combined with a logical ‘and.’
-"""
-input NamespaceToManyApiTokenFilter {
-  """
-  Every related `ApiToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: ApiTokenFilter
-
-  """
-  Some related `ApiToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: ApiTokenFilter
-
-  """
-  No related `ApiToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: ApiTokenFilter
-}
-
-"""
-A filter to be used against many `Repository` object types. All fields are combined with a logical ‘and.’
-"""
-input NamespaceToManyRepositoryFilter {
-  """
-  Every related `Repository` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: RepositoryFilter
-
-  """
-  Some related `Repository` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: RepositoryFilter
-
-  """
-  No related `Repository` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: RepositoryFilter
-}
-
-"""
-A filter to be used against `Repository` object types. All fields are combined with a logical ‘and.’
-"""
-input RepositoryFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `namespaceId` field."""
-  namespaceId: UUIDFilter
-
-  """Filter by the object’s `name` field."""
-  name: StringFilter
-
-  """Filter by the object’s `artifactType` field."""
-  artifactType: StringFilter
-
-  """Filter by the object’s `apiTokens` relation."""
-  apiTokens: RepositoryToManyApiTokenFilter
-
-  """Some related `apiTokens` exist."""
-  apiTokensExist: Boolean
-
-  """Filter by the object’s `artifacts` relation."""
-  artifacts: RepositoryToManyArtifactFilter
-
-  """Some related `artifacts` exist."""
-  artifactsExist: Boolean
-
-  """Filter by the object’s `npmDistTags` relation."""
-  npmDistTags: RepositoryToManyNpmDistTagFilter
-
-  """Some related `npmDistTags` exist."""
-  npmDistTagsExist: Boolean
-
-  """Filter by the object’s `tags` relation."""
-  tags: RepositoryToManyTagFilter
-
-  """Some related `tags` exist."""
-  tagsExist: Boolean
-
-  """Filter by the object’s `namespace` relation."""
-  namespace: NamespaceFilter
-
-  """Checks for all expressions in this list."""
-  and: [RepositoryFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [RepositoryFilter!]
-
-  """Negates the expression."""
-  not: RepositoryFilter
-}
-
-"""
-A filter to be used against many `ApiToken` object types. All fields are combined with a logical ‘and.’
-"""
-input RepositoryToManyApiTokenFilter {
-  """
-  Every related `ApiToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: ApiTokenFilter
-
-  """
-  Some related `ApiToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: ApiTokenFilter
-
-  """
-  No related `ApiToken` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: ApiTokenFilter
-}
-
-"""
-A filter to be used against many `Artifact` object types. All fields are combined with a logical ‘and.’
-"""
-input RepositoryToManyArtifactFilter {
-  """
-  Every related `Artifact` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: ArtifactFilter
-
-  """
-  Some related `Artifact` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: ArtifactFilter
-
-  """
-  No related `Artifact` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: ArtifactFilter
-}
-
-"""
-A filter to be used against `Artifact` object types. All fields are combined with a logical ‘and.’
-"""
-input ArtifactFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `repositoryId` field."""
-  repositoryId: UUIDFilter
-
-  """Filter by the object’s `digest` field."""
-  digest: StringFilter
-
-  """Filter by the object’s `subject` field."""
-  subject: StringFilter
-
-  """Filter by the object’s `cargoMetadata` relation."""
-  cargoMetadata: ArtifactToManyCargoMetadatumFilter
-
-  """Some related `cargoMetadata` exist."""
-  cargoMetadataExist: Boolean
-
-  """Filter by the object’s `containerMetadatum` relation."""
-  containerMetadatum: ContainerMetadatumFilter
-
-  """A related `containerMetadatum` exists."""
-  containerMetadatumExists: Boolean
-
-  """Filter by the object’s `npmMetadata` relation."""
-  npmMetadata: ArtifactToManyNpmMetadatumFilter
-
-  """Some related `npmMetadata` exist."""
-  npmMetadataExist: Boolean
-
-  """Filter by the object’s `scanResults` relation."""
-  scanResults: ArtifactToManyScanResultFilter
-
-  """Some related `scanResults` exist."""
-  scanResultsExist: Boolean
-
-  """Filter by the object’s `schemaMetadatum` relation."""
-  schemaMetadatum: SchemaMetadatumFilter
-
-  """A related `schemaMetadatum` exists."""
-  schemaMetadatumExists: Boolean
-
-  """Filter by the object’s `tags` relation."""
-  tags: ArtifactToManyTagFilter
-
-  """Some related `tags` exist."""
-  tagsExist: Boolean
-
-  """Filter by the object’s `wasmMetadatum` relation."""
-  wasmMetadatum: WasmMetadatumFilter
-
-  """A related `wasmMetadatum` exists."""
-  wasmMetadatumExists: Boolean
-
-  """Filter by the object’s `pypiMetadata` relation."""
-  pypiMetadata: ArtifactToManyPypiMetadatumFilter
-
-  """Some related `pypiMetadata` exist."""
-  pypiMetadataExist: Boolean
-
-  """Filter by the object’s `repository` relation."""
-  repository: RepositoryFilter
-
-  """Checks for all expressions in this list."""
-  and: [ArtifactFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [ArtifactFilter!]
-
-  """Negates the expression."""
-  not: ArtifactFilter
-}
-
-"""
-A filter to be used against many `CargoMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input ArtifactToManyCargoMetadatumFilter {
-  """
-  Every related `CargoMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: CargoMetadatumFilter
-
-  """
-  Some related `CargoMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: CargoMetadatumFilter
-
-  """
-  No related `CargoMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: CargoMetadatumFilter
-}
-
-"""
-A filter to be used against `CargoMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input CargoMetadatumFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `name` field."""
-  name: StringFilter
-
-  """Filter by the object’s `vers` field."""
-  vers: StringFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [CargoMetadatumFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [CargoMetadatumFilter!]
-
-  """Negates the expression."""
-  not: CargoMetadatumFilter
-}
-
-"""
-A filter to be used against `ContainerMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input ContainerMetadatumFilter {
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [ContainerMetadatumFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [ContainerMetadatumFilter!]
-
-  """Negates the expression."""
-  not: ContainerMetadatumFilter
-}
-
-"""
-A filter to be used against many `NpmMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input ArtifactToManyNpmMetadatumFilter {
-  """
-  Every related `NpmMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: NpmMetadatumFilter
-
-  """
-  Some related `NpmMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: NpmMetadatumFilter
-
-  """
-  No related `NpmMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: NpmMetadatumFilter
-}
-
-"""
-A filter to be used against `NpmMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input NpmMetadatumFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `name` field."""
-  name: StringFilter
-
-  """Filter by the object’s `version` field."""
-  version: StringFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [NpmMetadatumFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [NpmMetadatumFilter!]
-
-  """Negates the expression."""
-  not: NpmMetadatumFilter
-}
-
-"""
-A filter to be used against many `ScanResult` object types. All fields are combined with a logical ‘and.’
-"""
-input ArtifactToManyScanResultFilter {
-  """
-  Every related `ScanResult` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: ScanResultFilter
-
-  """
-  Some related `ScanResult` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: ScanResultFilter
-
-  """
-  No related `ScanResult` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: ScanResultFilter
-}
-
-"""
-A filter to be used against `ScanResult` object types. All fields are combined with a logical ‘and.’
-"""
-input ScanResultFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `status` field."""
-  status: StringFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [ScanResultFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [ScanResultFilter!]
-
-  """Negates the expression."""
-  not: ScanResultFilter
-}
-
-"""
-A filter to be used against `SchemaMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input SchemaMetadatumFilter {
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [SchemaMetadatumFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [SchemaMetadatumFilter!]
-
-  """Negates the expression."""
-  not: SchemaMetadatumFilter
-}
-
-"""
-A filter to be used against many `Tag` object types. All fields are combined with a logical ‘and.’
-"""
-input ArtifactToManyTagFilter {
-  """
-  Every related `Tag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: TagFilter
-
-  """
-  Some related `Tag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: TagFilter
-
-  """
-  No related `Tag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: TagFilter
-}
-
-"""
-A filter to be used against `Tag` object types. All fields are combined with a logical ‘and.’
-"""
-input TagFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `repositoryId` field."""
-  repositoryId: UUIDFilter
-
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `name` field."""
-  name: StringFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Filter by the object’s `repository` relation."""
-  repository: RepositoryFilter
-
-  """Checks for all expressions in this list."""
-  and: [TagFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [TagFilter!]
-
-  """Negates the expression."""
-  not: TagFilter
-}
-
-"""
-A filter to be used against `WasmMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input WasmMetadatumFilter {
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [WasmMetadatumFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [WasmMetadatumFilter!]
-
-  """Negates the expression."""
-  not: WasmMetadatumFilter
-}
-
-"""
-A filter to be used against many `PypiMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input ArtifactToManyPypiMetadatumFilter {
-  """
-  Every related `PypiMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: PypiMetadatumFilter
-
-  """
-  Some related `PypiMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: PypiMetadatumFilter
-
-  """
-  No related `PypiMetadatum` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: PypiMetadatumFilter
-}
-
-"""
-A filter to be used against `PypiMetadatum` object types. All fields are combined with a logical ‘and.’
-"""
-input PypiMetadatumFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `artifactId` field."""
-  artifactId: UUIDFilter
-
-  """Filter by the object’s `name` field."""
-  name: StringFilter
-
-  """Filter by the object’s `filename` field."""
-  filename: StringFilter
-
-  """Filter by the object’s `artifact` relation."""
-  artifact: ArtifactFilter
-
-  """Checks for all expressions in this list."""
-  and: [PypiMetadatumFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [PypiMetadatumFilter!]
-
-  """Negates the expression."""
-  not: PypiMetadatumFilter
-}
-
-"""
-A filter to be used against many `NpmDistTag` object types. All fields are combined with a logical ‘and.’
-"""
-input RepositoryToManyNpmDistTagFilter {
-  """
-  Every related `NpmDistTag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: NpmDistTagFilter
-
-  """
-  Some related `NpmDistTag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: NpmDistTagFilter
-
-  """
-  No related `NpmDistTag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: NpmDistTagFilter
-}
-
-"""
-A filter to be used against `NpmDistTag` object types. All fields are combined with a logical ‘and.’
-"""
-input NpmDistTagFilter {
-  """Filter by the object’s `rowId` field."""
-  rowId: UUIDFilter
-
-  """Filter by the object’s `repositoryId` field."""
-  repositoryId: UUIDFilter
-
-  """Filter by the object’s `tag` field."""
-  tag: StringFilter
-
-  """Filter by the object’s `repository` relation."""
-  repository: RepositoryFilter
-
-  """Checks for all expressions in this list."""
-  and: [NpmDistTagFilter!]
-
-  """Checks for any expressions in this list."""
-  or: [NpmDistTagFilter!]
-
-  """Negates the expression."""
-  not: NpmDistTagFilter
-}
-
-"""
-A filter to be used against many `Tag` object types. All fields are combined with a logical ‘and.’
-"""
-input RepositoryToManyTagFilter {
-  """
-  Every related `Tag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  every: TagFilter
-
-  """
-  Some related `Tag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  some: TagFilter
-
-  """
-  No related `Tag` matches the filter criteria. All fields are combined with a logical ‘and.’
-  """
-  none: TagFilter
-}
-
-"""Methods to use when ordering `ApiToken`."""
-enum ApiTokenOrderBy {
-  NATURAL
-  PRIMARY_KEY_ASC
-  PRIMARY_KEY_DESC
-  ROW_ID_ASC
-  ROW_ID_DESC
-  TOKEN_HASH_ASC
-  TOKEN_HASH_DESC
-  TOKEN_PREFIX_ASC
-  TOKEN_PREFIX_DESC
-  NAMESPACE_ID_ASC
-  NAMESPACE_ID_DESC
-  REPOSITORY_ID_ASC
-  REPOSITORY_ID_DESC
-  CREATED_BY_ASC
-  CREATED_BY_DESC
-  IS_ACTIVE_ASC
-  IS_ACTIVE_DESC
-}
-
-"""A connection to a list of `Repository` values."""
-type RepositoryConnection {
-  """A list of `Repository` objects."""
-  nodes: [Repository]!
-
-  """
-  A list of edges which contains the `Repository` and cursor to aid in pagination.
-  """
-  edges: [RepositoryEdge]!
-
-  """Information to aid in pagination."""
-  pageInfo: PageInfo!
-
-  """The count of *all* `Repository` you could get from the connection."""
-  totalCount: Int!
-}
-
-"""A `Repository` edge in the connection."""
-type RepositoryEdge {
-  """A cursor for use in pagination."""
-  cursor: Cursor
-
-  """The `Repository` at the end of the edge."""
-  node: Repository
-}
-
-"""
-A condition to be used against `Repository` object types. All fields are tested
-for equality and combined with a logical ‘and.’
-"""
-input RepositoryCondition {
-  """Checks for equality with the object’s `rowId` field."""
-  rowId: UUID
-
-  """Checks for equality with the object’s `namespaceId` field."""
-  namespaceId: UUID
-
-  """Checks for equality with the object’s `name` field."""
-  name: String
-
-  """Checks for equality with the object’s `artifactType` field."""
-  artifactType: String
-}
-
 """Methods to use when ordering `Repository`."""
 enum RepositoryOrderBy {
   NATURAL
@@ -2080,6 +1198,32 @@ input ArtifactCondition {
 
   """Checks for equality with the object’s `subject` field."""
   subject: String
+}
+
+"""
+A filter to be used against `Artifact` object types. All fields are combined with a logical ‘and.’
+"""
+input ArtifactFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `repositoryId` field."""
+  repositoryId: UUIDFilter
+
+  """Filter by the object’s `digest` field."""
+  digest: StringFilter
+
+  """Filter by the object’s `subject` field."""
+  subject: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [ArtifactFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [ArtifactFilter!]
+
+  """Negates the expression."""
+  not: ArtifactFilter
 }
 
 """Methods to use when ordering `Artifact`."""
@@ -2152,6 +1296,29 @@ input NpmDistTagCondition {
 
   """Checks for equality with the object’s `tag` field."""
   tag: String
+}
+
+"""
+A filter to be used against `NpmDistTag` object types. All fields are combined with a logical ‘and.’
+"""
+input NpmDistTagFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `repositoryId` field."""
+  repositoryId: UUIDFilter
+
+  """Filter by the object’s `tag` field."""
+  tag: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [NpmDistTagFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [NpmDistTagFilter!]
+
+  """Negates the expression."""
+  not: NpmDistTagFilter
 }
 
 """Methods to use when ordering `NpmDistTag`."""
@@ -2227,6 +1394,32 @@ input TagCondition {
 
   """Checks for equality with the object’s `name` field."""
   name: String
+}
+
+"""
+A filter to be used against `Tag` object types. All fields are combined with a logical ‘and.’
+"""
+input TagFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `repositoryId` field."""
+  repositoryId: UUIDFilter
+
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Filter by the object’s `name` field."""
+  name: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [TagFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [TagFilter!]
+
+  """Negates the expression."""
+  not: TagFilter
 }
 
 """Methods to use when ordering `Tag`."""
@@ -2311,6 +1504,32 @@ input CargoMetadatumCondition {
   vers: String
 }
 
+"""
+A filter to be used against `CargoMetadatum` object types. All fields are combined with a logical ‘and.’
+"""
+input CargoMetadatumFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Filter by the object’s `name` field."""
+  name: StringFilter
+
+  """Filter by the object’s `vers` field."""
+  vers: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [CargoMetadatumFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [CargoMetadatumFilter!]
+
+  """Negates the expression."""
+  not: CargoMetadatumFilter
+}
+
 """Methods to use when ordering `CargoMetadatum`."""
 enum CargoMetadatumOrderBy {
   NATURAL
@@ -2387,6 +1606,32 @@ input NpmMetadatumCondition {
 
   """Checks for equality with the object’s `version` field."""
   version: String
+}
+
+"""
+A filter to be used against `NpmMetadatum` object types. All fields are combined with a logical ‘and.’
+"""
+input NpmMetadatumFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Filter by the object’s `name` field."""
+  name: StringFilter
+
+  """Filter by the object’s `version` field."""
+  version: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [NpmMetadatumFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [NpmMetadatumFilter!]
+
+  """Negates the expression."""
+  not: NpmMetadatumFilter
 }
 
 """Methods to use when ordering `NpmMetadatum`."""
@@ -2466,6 +1711,29 @@ input ScanResultCondition {
 
   """Checks for equality with the object’s `status` field."""
   status: String
+}
+
+"""
+A filter to be used against `ScanResult` object types. All fields are combined with a logical ‘and.’
+"""
+input ScanResultFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Filter by the object’s `status` field."""
+  status: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [ScanResultFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [ScanResultFilter!]
+
+  """Negates the expression."""
+  not: ScanResultFilter
 }
 
 """Methods to use when ordering `ScanResult`."""
@@ -2580,6 +1848,32 @@ input PypiMetadatumCondition {
   filename: String
 }
 
+"""
+A filter to be used against `PypiMetadatum` object types. All fields are combined with a logical ‘and.’
+"""
+input PypiMetadatumFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Filter by the object’s `name` field."""
+  name: StringFilter
+
+  """Filter by the object’s `filename` field."""
+  filename: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [PypiMetadatumFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [PypiMetadatumFilter!]
+
+  """Negates the expression."""
+  not: PypiMetadatumFilter
+}
+
 """Methods to use when ordering `PypiMetadatum`."""
 enum PypiMetadatumOrderBy {
   NATURAL
@@ -2632,6 +1926,23 @@ input ContainerMetadatumCondition {
   artifactId: UUID
 }
 
+"""
+A filter to be used against `ContainerMetadatum` object types. All fields are combined with a logical ‘and.’
+"""
+input ContainerMetadatumFilter {
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Checks for all expressions in this list."""
+  and: [ContainerMetadatumFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [ContainerMetadatumFilter!]
+
+  """Negates the expression."""
+  not: ContainerMetadatumFilter
+}
+
 """Methods to use when ordering `ContainerMetadatum`."""
 enum ContainerMetadatumOrderBy {
   NATURAL
@@ -2674,6 +1985,23 @@ tested for equality and combined with a logical ‘and.’
 input WasmMetadatumCondition {
   """Checks for equality with the object’s `artifactId` field."""
   artifactId: UUID
+}
+
+"""
+A filter to be used against `WasmMetadatum` object types. All fields are combined with a logical ‘and.’
+"""
+input WasmMetadatumFilter {
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Checks for all expressions in this list."""
+  and: [WasmMetadatumFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [WasmMetadatumFilter!]
+
+  """Negates the expression."""
+  not: WasmMetadatumFilter
 }
 
 """Methods to use when ordering `WasmMetadatum`."""
@@ -2726,6 +2054,29 @@ input NamespaceCondition {
   name: String
 }
 
+"""
+A filter to be used against `Namespace` object types. All fields are combined with a logical ‘and.’
+"""
+input NamespaceFilter {
+  """Filter by the object’s `rowId` field."""
+  rowId: UUIDFilter
+
+  """Filter by the object’s `organizationId` field."""
+  organizationId: UUIDFilter
+
+  """Filter by the object’s `name` field."""
+  name: StringFilter
+
+  """Checks for all expressions in this list."""
+  and: [NamespaceFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [NamespaceFilter!]
+
+  """Negates the expression."""
+  not: NamespaceFilter
+}
+
 """Methods to use when ordering `Namespace`."""
 enum NamespaceOrderBy {
   NATURAL
@@ -2774,6 +2125,23 @@ tested for equality and combined with a logical ‘and.’
 input SchemaMetadatumCondition {
   """Checks for equality with the object’s `artifactId` field."""
   artifactId: UUID
+}
+
+"""
+A filter to be used against `SchemaMetadatum` object types. All fields are combined with a logical ‘and.’
+"""
+input SchemaMetadatumFilter {
+  """Filter by the object’s `artifactId` field."""
+  artifactId: UUIDFilter
+
+  """Checks for all expressions in this list."""
+  and: [SchemaMetadatumFilter!]
+
+  """Checks for any expressions in this list."""
+  or: [SchemaMetadatumFilter!]
+
+  """Negates the expression."""
+  not: SchemaMetadatumFilter
 }
 
 """Methods to use when ordering `SchemaMetadatum`."""

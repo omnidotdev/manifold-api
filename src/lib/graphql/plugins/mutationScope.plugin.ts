@@ -3,7 +3,6 @@ import { GraphQLError, getArgumentValues } from "graphql";
 
 import { protectRoutes } from "lib/config/env.config";
 import {
-  apiTokenTable,
   artifactTable,
   namespaceTable,
   repositoryTable,
@@ -118,20 +117,6 @@ const orgOfTag = async (
   return row?.organizationId ?? null;
 };
 
-const orgOfApiToken = async (
-  db: Db,
-  tokenId: string | undefined,
-): Promise<string | null> => {
-  if (!tokenId) return null;
-  const [row] = await db
-    .select({ organizationId: namespaceTable.organizationId })
-    .from(apiTokenTable)
-    .innerJoin(namespaceTable, eq(apiTokenTable.namespaceId, namespaceTable.id))
-    .where(eq(apiTokenTable.id, tokenId))
-    .limit(1);
-  return row?.organizationId ?? null;
-};
-
 /**
  * Explicit target-org resolvers, keyed by exact mutation name. Only the
  * client-used mutations are mapped; every other mutation on a scoped entity
@@ -165,11 +150,6 @@ const RESOLVERS: Record<string, TargetResolver> = {
     orgOfRepository(db, asRecord(input.tag).repositoryId as string),
   updateTag: (db, input) => orgOfTag(db, input.rowId as string),
   deleteTag: (db, input) => orgOfTag(db, input.rowId as string),
-
-  createApiToken: (db, input) =>
-    orgOfNamespace(db, asRecord(input.apiToken).namespaceId as string),
-  updateApiToken: (db, input) => orgOfApiToken(db, input.rowId as string),
-  deleteApiToken: (db, input) => orgOfApiToken(db, input.rowId as string),
 };
 
 /**
@@ -245,6 +225,8 @@ const SCOPED_ENTITIES = new Set([
   "NpmMetadatum",
   "CargoMetadatum",
   "ScanResult",
+  // hidden from the schema (tokens are managed via `/api/tokens`); listed so
+  // its mutations stay denied if the table is ever exposed again
   "ApiToken",
 ]);
 
@@ -272,8 +254,6 @@ const ADMIN_MUTATIONS = new Set([
   "deleteNamespace",
   "deleteNamespaceByName",
   "deleteRepository",
-  "createApiToken",
-  "deleteApiToken",
 ]);
 
 /** Extract the entity name from an auto-CRUD mutation field name. */
