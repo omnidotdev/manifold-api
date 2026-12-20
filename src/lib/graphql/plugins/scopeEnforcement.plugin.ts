@@ -9,8 +9,11 @@ import {
   tagTable,
 } from "lib/db/schema";
 import { isTokenObserver } from "lib/graphql/createGraphqlContext";
+import {
+  selectOperation,
+  uncheckableOperation,
+} from "lib/graphql/selectedOperation";
 
-import type { FieldNode } from "graphql";
 import type { Plugin } from "graphql-yoga";
 import type {
   ContextObserver,
@@ -192,18 +195,14 @@ const createScopeEnforcementPlugin = (): Plugin => ({
     if (!isTokenObserver(observer ?? null)) return;
     const token = observer as Extract<ContextObserver, { isApiToken: true }>;
 
-    const operationDef = args.document.definitions.find(
-      (d: { kind: string }): boolean => d.kind === "OperationDefinition",
-    ) as
-      | {
-          operation: string;
-          selectionSet: {
-            selections: Array<{ kind: string; name: { value: string } }>;
-          };
-        }
-      | undefined;
-
-    if (!operationDef) return;
+    const { operation, fields, hasFragments } = selectOperation(
+      args.document,
+      args.operationName,
+    );
+    if (!operation) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
 
     const binding = {
       scope: token.scope,
@@ -211,7 +210,7 @@ const createScopeEnforcementPlugin = (): Plugin => ({
       repositoryId: token.repositoryId,
     };
 
-    if (operationDef.operation !== "mutation") {
+    if (operation.operation !== "mutation") {
       if (
         !checkTokenPermission(
           binding,
@@ -225,11 +224,16 @@ const createScopeEnforcementPlugin = (): Plugin => ({
       return;
     }
 
+    // each root field is checked against its own target, so each must be
+    // selected directly
+    if (hasFragments) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
+
     const mutationFields = args.schema.getMutationType()?.getFields() ?? {};
 
-    for (const selection of operationDef.selectionSet.selections) {
-      if (selection.kind !== "Field") continue;
-
+    for (const selection of fields) {
       const name = selection.name.value;
       const required = DELETE_MUTATIONS.has(name) ? "admin" : "write";
       const resolveTargets = TARGETS[name];
@@ -242,7 +246,7 @@ const createScopeEnforcementPlugin = (): Plugin => ({
           input = asRecord(
             getArgumentValues(
               fieldDef,
-              selection as unknown as FieldNode,
+              selection,
               args.variableValues as Record<string, unknown> | undefined,
             ).input,
           );
