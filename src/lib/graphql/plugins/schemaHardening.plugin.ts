@@ -56,6 +56,9 @@ export const SchemaHardeningPlugin = jsonPgSmartTags(
         federated_skill_cache: HIDDEN,
         // In-flight upload bookkeeping, written by the registry upload paths
         upload_session: HIDDEN,
+        // API tokens hold a token hash and creator; the dashboard lists,
+        // creates and revokes them only through the `/api/tokens` routes
+        api_token: HIDDEN,
         // Tenant tables the dashboard creates, edits and deletes
         namespace: NAMESPACE,
         repository: WRITABLE,
