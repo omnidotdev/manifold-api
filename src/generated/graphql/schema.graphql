@@ -2469,7 +2469,6 @@ input ArtifactInput {
   size: BigInt!
   mediaType: String!
   content: String
-  storagePath: String
   subject: String
   createdAt: Datetime
 }
@@ -2719,12 +2718,9 @@ Represents an update to a `Artifact`. Fields that are set will be updated.
 """
 input ArtifactPatch {
   rowId: UUID
-  repositoryId: UUID
-  digest: String
   size: BigInt
   mediaType: String
   content: String
-  storagePath: String
   subject: String
   createdAt: Datetime
 }

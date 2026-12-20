@@ -30,6 +30,26 @@ const NAMESPACE = {
 } as const;
 
 /**
+ * The artifact table: the dashboard creates artifacts with inline content and
+ * deletes them, never edits one. Its repository is fixed at create (a tag
+ * names an artifact of its own repository, so moving one would strand its
+ * tags), and its digest and storage path are fixed too: blobs are stored by
+ * digest across all repositories, so a rewritable digest or storage path
+ * would point an artifact at bytes uploaded to another repository. Only the
+ * registry upload paths set a storage path
+ */
+const ARTIFACT = {
+  ...WRITABLE,
+  attribute: {
+    repository_id: { tags: { behavior: "-attribute:update" } },
+    digest: { tags: { behavior: "-attribute:update" } },
+    storage_path: {
+      tags: { behavior: "-attribute:insert -attribute:update" },
+    },
+  },
+} as const;
+
+/**
  * Keep the generated GraphQL surface to what the dashboard uses.
  *
  * Registry protocols (OCI, npm, Cargo, PyPI) and trusted publishing read and
@@ -62,7 +82,7 @@ export const SchemaHardeningPlugin = jsonPgSmartTags(
         // Tenant tables the dashboard creates, edits and deletes
         namespace: NAMESPACE,
         repository: WRITABLE,
-        artifact: WRITABLE,
+        artifact: ARTIFACT,
         tag: WRITABLE,
       },
     },
