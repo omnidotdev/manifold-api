@@ -1,8 +1,12 @@
 import { count, eq } from "drizzle-orm";
-import { GraphQLError } from "graphql";
+import { GraphQLError, getArgumentValues } from "graphql";
 
 import { getLimit, getTier, resolveEntitlements } from "lib/billing";
 import { namespaceTable } from "lib/db/schema";
+import {
+  selectOperation,
+  uncheckableOperation,
+} from "lib/graphql/selectedOperation";
 
 import type { EntitlementsResponse } from "@omnidotdev/providers";
 import type { Plugin } from "graphql-yoga";
@@ -70,49 +74,73 @@ const createBillingPlugin = (deps: BillingPluginDeps = {}): Plugin => ({
     };
     if (!observer) return;
 
-    for (const definition of args.document.definitions) {
-      if (definition.kind !== "OperationDefinition") continue;
-      if (definition.operation !== "mutation") continue;
+    const { operation, fields, hasFragments } = selectOperation(
+      args.document,
+      args.operationName,
+    );
+    if (!operation || operation.operation !== "mutation") return;
+    // limits are checked per root field, so each must be selected directly
+    if (hasFragments) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
 
-      for (const selection of definition.selectionSet.selections) {
-        if (selection.kind !== "Field") continue;
+    const mutationFields = args.schema.getMutationType()?.getFields() ?? {};
+    // creates earlier in this request count toward the same limit
+    const planned = new Map<string, number>();
 
-        const featureKey = BILLING_GATES[selection.name.value];
-        if (!featureKey) continue;
+    for (const selection of fields) {
+      const name = selection.name.value;
+      const featureKey = BILLING_GATES[name];
+      const fieldDef = mutationFields[name];
+      if (!featureKey || !fieldDef) continue;
 
-        const input = asRecord(
-          (args.variableValues as Record<string, unknown> | undefined)?.input,
+      // this field's own input, however it is passed (inline, any variable
+      // name, one per aliased field)
+      let input: Record<string, unknown> = {};
+      try {
+        input = asRecord(
+          getArgumentValues(
+            fieldDef,
+            selection,
+            args.variableValues as Record<string, unknown> | undefined,
+          ).input,
         );
-        const orgId = asRecord(input.namespace).organizationId as
-          | string
-          | undefined;
-        if (!orgId) continue;
-
-        const entitlements = await resolve(orgId);
-        const limit = getLimit(entitlements, featureKey);
-        if (limit === -1) continue; // unlimited
-
-        const usage = await currentUsage(db, featureKey, orgId);
-        if (usage >= limit) {
-          const tier = getTier(entitlements);
-          setResultAndStopExecution({
-            errors: [
-              new GraphQLError(
-                `${featureKey.replace("max_", "").replaceAll("_", " ")} limit reached (${usage}/${limit}). Upgrade from ${tier} plan`,
-                {
-                  extensions: {
-                    code: "BILLING_LIMIT_EXCEEDED",
-                    tier,
-                    limit,
-                    current: usage,
-                  },
-                },
-              ),
-            ],
-          });
-          return;
-        }
+      } catch {
+        // invalid arguments fail validation/execution on their own
       }
+      const orgId = asRecord(input.namespace).organizationId as
+        | string
+        | undefined;
+      if (!orgId) continue;
+
+      const entitlements = await resolve(orgId);
+      const limit = getLimit(entitlements, featureKey);
+      if (limit === -1) continue; // unlimited
+
+      const alreadyPlanned = planned.get(`${featureKey}:${orgId}`) ?? 0;
+      const usage =
+        (await currentUsage(db, featureKey, orgId)) + alreadyPlanned;
+      if (usage >= limit) {
+        const tier = getTier(entitlements);
+        setResultAndStopExecution({
+          errors: [
+            new GraphQLError(
+              `${featureKey.replace("max_", "").replaceAll("_", " ")} limit reached (${usage}/${limit}). Upgrade from ${tier} plan`,
+              {
+                extensions: {
+                  code: "BILLING_LIMIT_EXCEEDED",
+                  tier,
+                  limit,
+                  current: usage,
+                },
+              },
+            ),
+          ],
+        });
+        return;
+      }
+      planned.set(`${featureKey}:${orgId}`, alreadyPlanned + 1);
     }
   },
 });

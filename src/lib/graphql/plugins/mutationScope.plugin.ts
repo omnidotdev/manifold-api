@@ -8,10 +8,13 @@ import {
   repositoryTable,
   tagTable,
 } from "lib/db/schema";
+import {
+  selectOperation,
+  uncheckableOperation,
+} from "lib/graphql/selectedOperation";
 import { authz as defaultAuthz } from "lib/providers";
 import { isReservedNamespace } from "lib/registry/reservedNames";
 
-import type { FieldNode } from "graphql";
 import type { Plugin } from "graphql-yoga";
 import type {
   ContextObserver,
@@ -308,24 +311,24 @@ const createMutationScopePlugin = ({
     };
     if (!observer) return;
 
-    const operation = args.document.definitions.find(
-      (d: { kind: string }): boolean => d.kind === "OperationDefinition",
-    ) as
-      | {
-          operation: string;
-          selectionSet: {
-            selections: Array<{ kind: string; name: { value: string } }>;
-          };
-        }
-      | undefined;
-    if (!operation || operation.operation !== "mutation") return;
+    const { operation, fields, hasFragments } = selectOperation(
+      args.document,
+      args.operationName,
+    );
+    if (!operation) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
+    if (operation.operation !== "mutation") return;
+    if (hasFragments) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
 
     const orgs = observer.organizations ?? [];
     const mutationFields = args.schema.getMutationType()?.getFields() ?? {};
 
-    for (const selection of operation.selectionSet.selections) {
-      if (selection.kind !== "Field") continue;
-
+    for (const selection of fields) {
       const name = selection.name.value;
       const entity = entityOf(name);
       const fieldDef = mutationFields[name];
@@ -339,7 +342,7 @@ const createMutationScopePlugin = ({
           input = asRecord(
             getArgumentValues(
               fieldDef,
-              selection as unknown as FieldNode,
+              selection,
               args.variableValues as Record<string, unknown> | undefined,
             ).input,
           );
