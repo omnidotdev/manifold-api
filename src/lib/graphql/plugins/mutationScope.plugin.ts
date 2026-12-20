@@ -121,6 +121,66 @@ const orgOfTag = async (
 };
 
 /**
+ * Whether an artifact belongs to a repository. Either id missing counts as a
+ * match, so an incomplete input is left to fail on its own
+ */
+const artifactInRepository = async (
+  db: Db,
+  artifactId: unknown,
+  repositoryId: unknown,
+): Promise<boolean> => {
+  if (typeof artifactId !== "string" || typeof repositoryId !== "string") {
+    return true;
+  }
+  const [row] = await db
+    .select({ repositoryId: artifactTable.repositoryId })
+    .from(artifactTable)
+    .where(eq(artifactTable.id, artifactId))
+    .limit(1);
+  return row?.repositoryId === repositoryId;
+};
+
+/**
+ * Whether a tag create or update would point a tag at an artifact of another
+ * repository. A tag names a version of its own repository, and every registry
+ * read resolves a tag inside the repository it is pulled from, so a tag on a
+ * foreign artifact would serve that artifact under the tag's repository
+ */
+const tagLeavesItsRepository = async (
+  db: Db,
+  mutation: string,
+  input: Record<string, unknown>,
+): Promise<boolean> => {
+  if (mutation === "createTag") {
+    const tag = asRecord(input.tag);
+    return !(await artifactInRepository(db, tag.artifactId, tag.repositoryId));
+  }
+  if (mutation !== "updateTag") return false;
+
+  const patch = asRecord(input.patch);
+  if (patch.artifactId === undefined && patch.repositoryId === undefined) {
+    return false;
+  }
+  if (typeof input.rowId !== "string") return false;
+  const [current] = await db
+    .select({
+      artifactId: tagTable.artifactId,
+      repositoryId: tagTable.repositoryId,
+    })
+    .from(tagTable)
+    .where(eq(tagTable.id, input.rowId))
+    .limit(1);
+  // a missing tag fails as the mutation's own not-found
+  if (!current) return false;
+
+  return !(await artifactInRepository(
+    db,
+    patch.artifactId ?? current.artifactId,
+    patch.repositoryId ?? current.repositoryId,
+  ));
+};
+
+/**
  * Explicit target-org resolvers, keyed by exact mutation name. Only the
  * client-used mutations are mapped; every other mutation on a scoped entity
  * (the `*ById` node-id variants, and the registry-internal metadata/scan-result
@@ -146,7 +206,6 @@ const RESOLVERS: Record<string, TargetResolver> = {
 
   createArtifact: (db, input) =>
     orgOfRepository(db, asRecord(input.artifact).repositoryId as string),
-  updateArtifact: (db, input) => orgOfArtifact(db, input.rowId as string),
   deleteArtifact: (db, input) => orgOfArtifact(db, input.rowId as string),
 
   createTag: (db, input) =>
@@ -197,16 +256,14 @@ const ORG_REQUIRED_MUTATIONS = new Set(["createNamespace"]);
 
 /**
  * Ownership-moving patch fields. An update that repoints a row's owning parent
- * (a repository into another namespace, an artifact or tag onto another
- * repository) must land in an org the caller also belongs to, or it would
- * plant or transfer rows across tenants. A namespace's own organization is
+ * (a repository into another namespace, a tag onto another repository) must
+ * land in an org the caller also belongs to, or it would plant or transfer
+ * rows across tenants. A namespace's own organization is
  * never patchable (see the namespace org guard below)
  */
 const PATCH_TARGETS: Record<string, TargetResolver> = {
   updateRepository: (db, input) =>
     orgOfNamespace(db, asRecord(input.patch).namespaceId as string),
-  updateArtifact: (db, input) =>
-    orgOfRepository(db, asRecord(input.patch).repositoryId as string),
   updateTag: (db, input) =>
     orgOfRepository(db, asRecord(input.patch).repositoryId as string),
 };
@@ -424,6 +481,13 @@ const createMutationScopePlugin = ({
       // a resolvable target in another org is rejected; an unresolvable target
       // (missing row/namespace) falls through to the mutation's natural error
       if (targetOrg && !orgs.includes(targetOrg)) {
+        setResultAndStopExecution({ errors: [forbidden()] });
+        return;
+      }
+
+      // A tag only ever names an artifact of its own repository, whichever
+      // repository and artifact the input or patch names
+      if (await tagLeavesItsRepository(db, name, input)) {
         setResultAndStopExecution({ errors: [forbidden()] });
         return;
       }

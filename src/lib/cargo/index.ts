@@ -109,7 +109,14 @@ export const indexLookup = async (
       artifactTable,
       eq(cargoMetadataTable.artifactId, artifactTable.id),
     )
-    .innerJoin(tagTable, eq(tagTable.artifactId, artifactTable.id))
+    // a tag only ever resolves to an artifact of its own repository
+    .innerJoin(
+      tagTable,
+      and(
+        eq(tagTable.artifactId, artifactTable.id),
+        eq(tagTable.repositoryId, artifactTable.repositoryId),
+      ),
+    )
     .where(eq(tagTable.repositoryId, repo.id));
 
   if (versions.length === 0) {

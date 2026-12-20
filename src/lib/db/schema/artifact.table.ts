@@ -3,6 +3,7 @@ import {
   index,
   pgTable,
   text,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -39,6 +40,9 @@ export const artifactTable = pgTable(
   (table) => [
     uniqueIndex().on(table.id),
     uniqueIndex().on(table.repositoryId, table.digest),
+    // Target of the tag foreign key that keeps a tag's artifact inside the
+    // tag's repository
+    unique("artifact_id_repository_id_unique").on(table.id, table.repositoryId),
     index().on(table.repositoryId),
     index().on(table.digest),
     // Referrers lookups: all artifacts in a repo referring to a subject digest.

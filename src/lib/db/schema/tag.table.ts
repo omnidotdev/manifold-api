@@ -1,4 +1,11 @@
-import { index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  foreignKey,
+  index,
+  pgTable,
+  text,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 import { artifactTable } from "lib/db/schema/artifact.table";
 import { repositoryTable } from "lib/db/schema/repository.table";
@@ -28,6 +35,13 @@ export const tagTable = pgTable(
     uniqueIndex().on(table.repositoryId, table.name),
     index().on(table.repositoryId),
     index().on(table.artifactId),
+    // A tag names an artifact of its own repository: every registry read
+    // resolves a tag inside the repository it is pulled from
+    foreignKey({
+      name: "tag_artifact_in_repository_fk",
+      columns: [table.artifactId, table.repositoryId],
+      foreignColumns: [artifactTable.id, artifactTable.repositoryId],
+    }).onDelete("cascade"),
   ],
 );
 

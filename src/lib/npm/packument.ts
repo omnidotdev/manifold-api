@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 
 import { dbPool } from "lib/db";
 import {
+  artifactTable,
   namespaceTable,
   npmDistTagTable,
   npmMetadataTable,
@@ -114,6 +115,14 @@ export const packumentHandler = async (
     })
     .from(npmMetadataTable)
     .innerJoin(tagTable, eq(tagTable.artifactId, npmMetadataTable.artifactId))
+    // a tag only ever resolves to an artifact of its own repository
+    .innerJoin(
+      artifactTable,
+      and(
+        eq(artifactTable.id, npmMetadataTable.artifactId),
+        eq(artifactTable.repositoryId, tagTable.repositoryId),
+      ),
+    )
     .where(eq(tagTable.repositoryId, repo.id));
 
   if (rows.length === 0) {
