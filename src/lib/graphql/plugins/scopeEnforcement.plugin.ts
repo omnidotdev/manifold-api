@@ -2,6 +2,10 @@ import { GraphQLError } from "graphql";
 
 import { checkTokenPermission } from "lib/auth/checkTokenPermission";
 import { isTokenObserver } from "lib/graphql/createGraphqlContext";
+import {
+  selectOperation,
+  uncheckableOperation,
+} from "lib/graphql/selectedOperation";
 
 import type { Plugin } from "graphql-yoga";
 import type { ContextObserver } from "lib/graphql/createGraphqlContext";
@@ -61,27 +65,21 @@ const createScopeEnforcementPlugin = (): Plugin => ({
     // JWT users pass through without scope checks
     if (!isTokenObserver(observer)) return;
 
-    const operationDef = args.document.definitions.find(
-      (d: { kind: string }): boolean => d.kind === "OperationDefinition",
-    ) as
-      | {
-          operation: string;
-          selectionSet: {
-            selections: Array<{ kind: string; name: { value: string } }>;
-          };
-        }
-      | undefined;
+    const { operation, fields, hasFragments } = selectOperation(
+      args.document,
+      args.operationName,
+    );
+    if (!operation) throw uncheckableOperation();
 
-    if (!operationDef) return;
+    const operationType = operation.operation;
+    // the scope a mutation needs is read per root field
+    if (operationType === "mutation" && hasFragments) {
+      throw uncheckableOperation();
+    }
 
-    const operationType = operationDef.operation;
-
-    // Extract mutation field names for permission check
     const mutationNames =
       operationType === "mutation"
-        ? operationDef.selectionSet.selections
-            .filter((s: { kind: string }) => s.kind === "Field")
-            .map((s: { name: { value: string } }) => s.name.value)
+        ? fields.map((field) => field.name.value)
         : [];
 
     const requiredPermission = getRequiredPermission(
