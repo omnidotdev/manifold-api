@@ -30,10 +30,9 @@
  * readable, private requires a token), so this filter is scoped to GraphQL
  * only and does not affect anonymous registry pulls.
  *
- * The repository and namespace filters apply only when `PROTECT_ROUTES` is on
- * (a tenant-isolated deployment where auth is required). In an ungated
- * single-owner self-host instance there is no org to isolate, so those rules
- * are no-ops and the owner sees everything; a production deployment forces
+ * Every rule applies only when `PROTECT_ROUTES` is on (a tenant-isolated
+ * deployment where auth is required). In an ungated single-owner self-host
+ * instance there is no org to isolate, so the rules are no-ops and the owner sees everything; a production deployment forces
  * `PROTECT_ROUTES` on via a boot guard, so scoping is always active there.
  *
  * No `EXPORTABLE`: the schema is assembled at boot via `makeSchema`, not
@@ -102,6 +101,8 @@ const namespaceAuth: SelectAuth = ($select) => {
 const repositoryChildAuth =
   (foreignKey: string): SelectAuth =>
   ($select) => {
+    if (!protectRoutes) return;
+
     const placeholder = orgIdsPlaceholder($select);
     $select.where(
       ({ sql }) =>
@@ -117,6 +118,8 @@ const repositoryChildAuth =
 const artifactChildAuth =
   (foreignKey: string): SelectAuth =>
   ($select) => {
+    if (!protectRoutes) return;
+
     const placeholder = orgIdsPlaceholder($select);
     $select.where(
       ({ sql }) =>
