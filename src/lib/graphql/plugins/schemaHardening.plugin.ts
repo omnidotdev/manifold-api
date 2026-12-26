@@ -30,13 +30,15 @@ const WRITABLE = {
  * The namespace table: writable, but its owning organization is fixed at
  * create. Repointing it would carry the namespace and every repository,
  * artifact and token under it into another workspace, and no product flow
- * moves a namespace, so the column is left out of the update patch
+ * moves a namespace, so the column is left out of the update patch. Its
+ * freeze is set only by the workspace's deletion, never by a caller
  */
 const NAMESPACE = {
   ...WRITABLE,
   attribute: {
     ...SERVER_COLUMNS,
     organization_id: { tags: { behavior: "-attribute:update" } },
+    frozen_at: { tags: { behavior: "-attribute:insert -attribute:update" } },
   },
 } as const;
 

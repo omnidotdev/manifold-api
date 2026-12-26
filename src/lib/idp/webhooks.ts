@@ -11,8 +11,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { Elysia } from "elysia";
 
 import {
-  deactivateAccountTokens,
   deactivateMemberTokens,
+  deleteAccountData,
+  deleteWorkspaceData,
 } from "lib/auth/memberTokens";
 import { AUTH_WEBHOOK_SECRET } from "lib/config/env.config";
 import { authz as defaultAuthz } from "lib/providers";
@@ -83,16 +84,17 @@ const describeError = (err: unknown): string => {
 };
 
 /**
- * Handle organization deletion.
- * Extend this function to clean up org-scoped resources.
+ * Handle organization deletion: freeze the workspace's namespaces, deactivate
+ * their tokens and trusted publishers, and delete its audit entries (see
+ * `deleteWorkspaceData`). Published versions stay readable. Idempotent
  */
 const handleOrganizationDeleted = async (
-  payload: OrganizationDeletedPayload,
+  organizationId: string,
+  authz: CachedAuthz | undefined,
 ): Promise<void> => {
-  const { organizationId, deletedAt } = payload;
+  authz?.invalidateCache?.(`organization:${organizationId}:`);
 
-  // No org-scoped resources to clean up yet. Once namespaces/repos
-  // are org-scoped, add cascade deletion or soft-delete here
+  const deleted = await deleteWorkspaceData(organizationId);
 
   // biome-ignore lint/suspicious/noConsole: structured logging
   console.log(
@@ -100,7 +102,7 @@ const handleOrganizationDeleted = async (
       type: "idp_webhook_processed",
       event: "organization.deleted",
       organizationId,
-      deletedAt,
+      ...deleted,
       timestamp: new Date().toISOString(),
     }),
   );
@@ -195,11 +197,11 @@ const handleMemberRoleChanged = (
 };
 
 /**
- * Handle account deletion: deactivate every token the account minted and drop
+ * Handle account deletion: deactivate every token and trusted publisher the
+ * account made and detach it from them (see `deleteAccountData`), and drop
  * Warden's cached answers about it. Manifold keeps no user row or profile;
- * namespaces, repositories, trusted publishers and audit entries belong to
- * their workspace and stay with it. Idempotent: a redelivery deactivates
- * nothing
+ * namespaces, repositories and published versions belong to their workspace
+ * and stay with it. Idempotent: a redelivery changes nothing
  */
 const handleUserDeleted = async (
   userId: string,
@@ -207,7 +209,7 @@ const handleUserDeleted = async (
 ): Promise<void> => {
   authz?.invalidateCache?.(`${userId}:`);
 
-  const tokensDeactivated = await deactivateAccountTokens(userId);
+  const deleted = await deleteAccountData(userId);
 
   // biome-ignore lint/suspicious/noConsole: structured logging
   console.log(
@@ -215,7 +217,7 @@ const handleUserDeleted = async (
       type: "idp_webhook_processed",
       event: "user.deleted",
       userId,
-      tokensDeactivated,
+      ...deleted,
       timestamp: new Date().toISOString(),
     }),
   );
@@ -274,7 +276,7 @@ export const createIdpWebhook = (
             if (!isId(event.organizationId))
               return status(400, { error: "Missing organizationId" });
 
-            await handleOrganizationDeleted(event);
+            await handleOrganizationDeleted(event.organizationId, authz);
             break;
           case "user.deleted":
             // A deletion that names nothing is refused, so it is

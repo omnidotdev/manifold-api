@@ -49,8 +49,9 @@ export const trustedPublisherTable = pgTable(
     scope: text().notNull().default("write"),
     // soft revocation flag
     isActive: boolean().notNull().default(true),
-    // user (OIDC sub) who registered the binding
-    createdBy: text().notNull(),
+    // user (Gatekeeper id) who registered the binding, null once their account
+    // is deleted (the binding is deactivated with it)
+    createdBy: text(),
     // last time a token was minted through this binding
     lastUsedAt: timestamp({
       precision: 6,
