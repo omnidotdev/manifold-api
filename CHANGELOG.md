@@ -1,5 +1,33 @@
 # @omnidotdev/manifold-api
 
+## 0.3.1
+
+### Patch Changes
+
+- [#89](https://github.com/omnidotdev/manifold-api/pull/89) [`14ffa83`](https://github.com/omnidotdev/manifold-api/commit/14ffa8385ee8471cd9a7bd91b7c9cb1d20ea090f) Thanks [@coopbri](https://github.com/coopbri)! - Security: dependency update. The GraphQL server now runs GraphQL Yoga 5, the version the API is built and tested against, instead of an older copy with an unpatched dependency advisory. Errors for malformed or invalid GraphQL requests now include an error code (`extensions.code`)
+
+- [#102](https://github.com/omnidotdev/manifold-api/pull/102) [`2f6aabf`](https://github.com/omnidotdev/manifold-api/commit/2f6aabf6370b1d78e1893db5e2597c5bfdacb9a5) Thanks [@coopbri](https://github.com/coopbri)! - Deleting your Omni account now deactivates the registry tokens and trusted publishers you created, and deleting a workspace freezes its namespaces so nothing new can be published there. Published versions stay available, so projects that depend on them keep building.
+
+- [#101](https://github.com/omnidotdev/manifold-api/pull/101) [`32a7fee`](https://github.com/omnidotdev/manifold-api/commit/32a7fee288323ed58fa31dae6bbb88cb3abb2adb) Thanks [@coopbri](https://github.com/coopbri)! - Mutation gates now check every operation and fragment.
+
+- [#87](https://github.com/omnidotdev/manifold-api/pull/87) [`5a476cd`](https://github.com/omnidotdev/manifold-api/commit/5a476cd6c43d688da695f73324cae89070678329) Thanks [@coopbri](https://github.com/coopbri)! - A namespace can no longer be moved to another workspace. Its owning workspace is set when it is created, so a member can no longer carry a namespace and its repositories out of a workspace they do not administer
+
+- [#96](https://github.com/omnidotdev/manifold-api/pull/96) [`85108ab`](https://github.com/omnidotdev/manifold-api/commit/85108ab3452088331660f630cd777819af54ef5a) Thanks [@coopbri](https://github.com/coopbri)! - GraphQL queries can no longer read or filter on data outside your workspace.
+
+- [#99](https://github.com/omnidotdev/manifold-api/pull/99) [`432bdbc`](https://github.com/omnidotdev/manifold-api/commit/432bdbc87991d17a1d4f1c66e52f2ca753475501) Thanks [@coopbri](https://github.com/coopbri)! - GraphQL requests that repeat the same fragments many times are now priced quickly, so they can no longer slow the API down.
+
+- [#94](https://github.com/omnidotdev/manifold-api/pull/94) [`5edf443`](https://github.com/omnidotdev/manifold-api/commit/5edf4438009d0582b80ac97c3968ec2efbc0a596) Thanks [@coopbri](https://github.com/coopbri)! - Manifold now accepts only EdDSA-signed sign-in tokens, matching Omni's identity service. Rate limits now apply per client, counting IPv6 addresses by their /64 network.
+
+- [#98](https://github.com/omnidotdev/manifold-api/pull/98) [`5c4c030`](https://github.com/omnidotdev/manifold-api/commit/5c4c03057d7810d5d23f4a9024d4b7fc0f72289e) Thanks [@coopbri](https://github.com/coopbri)! - A tag can now only point at an artifact in its own repository, and artifacts can no longer be edited through the GraphQL API. API tokens are now limited to the namespace or repository they were created for, for both reads and writes through the GraphQL API.
+
+- [#93](https://github.com/omnidotdev/manifold-api/pull/93) [`a535231`](https://github.com/omnidotdev/manifold-api/commit/a53523116caf228b20af30b2a96731c4bcbc2dd7) Thanks [@coopbri](https://github.com/coopbri)! - Manifold now records requests made with sign-in tokens issued for other apps. Nothing is refused yet.
+
+- [#91](https://github.com/omnidotdev/manifold-api/pull/91) [`6b9a4ab`](https://github.com/omnidotdev/manifold-api/commit/6b9a4ab68a6722b6e9d6e78f0fff89caf4c50adf) Thanks [@coopbri](https://github.com/coopbri)! - Stop API tokens from outliving their creator's place in the workspace. Every use of an `mf_` token now checks that the person who minted it is still a member of the namespace's workspace, with a role that covers what the token does: a member's tokens can read and write, and only an admin's or owner's tokens keep admin scope. A member who leaves loses every token they minted for the workspace, and a demoted admin's admin tokens act as write tokens. Removing a member also deactivates their tokens for that workspace once the identity provider's event arrives.
+
+- [#87](https://github.com/omnidotdev/manifold-api/pull/87) [`5a476cd`](https://github.com/omnidotdev/manifold-api/commit/5a476cd6c43d688da695f73324cae89070678329) Thanks [@coopbri](https://github.com/coopbri)! - Workspace admins can delete namespaces and repositories and create API tokens again. Manifold now authenticates its permission checks with its service key, which it previously left out, so every admin role check was refused
+
+- [#91](https://github.com/omnidotdev/manifold-api/pull/91) [`6b9a4ab`](https://github.com/omnidotdev/manifold-api/commit/6b9a4ab68a6722b6e9d6e78f0fff89caf4c50adf) Thanks [@coopbri](https://github.com/coopbri)! - Let workspace owners and admins list and revoke every API token of their workspace, not only the ones they minted: `GET /api/tokens?organizationId=<workspace>` lists them with who minted each, and `DELETE /api/tokens/<id>` revokes any of them.
+
 ## 0.3.0
 
 ### Minor Changes
