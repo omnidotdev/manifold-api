@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, asc, eq, inArray, lt } from "drizzle-orm";
 
 import { dbPool } from "lib/db";
 import { apiTokenTable, namespaceTable } from "lib/db/schema";
@@ -54,3 +54,44 @@ export const deactivateMemberTokens = async ({
 
   return deactivated.length;
 };
+
+/**
+ * Deactivate every token a deleted Gatekeeper account minted, in every
+ * namespace. A token acts with its creator's role (`creatorScopeCeiling`), so
+ * a deleted creator's tokens can do nothing; this makes the refusal permanent
+ * and visible in each workspace's token list, which keeps the record. The
+ * tokens are locked in id order before the update, so two deactivations that
+ * share tokens wait on each other instead of deadlocking. Idempotent: a
+ * redelivery finds no active token and deactivates nothing
+ *
+ * @returns How many tokens were deactivated
+ */
+export const deactivateAccountTokens = (userId: string): Promise<number> =>
+  dbPool.transaction(async (tx) => {
+    const locked = await tx
+      .select({ id: apiTokenTable.id })
+      .from(apiTokenTable)
+      .where(
+        and(
+          eq(apiTokenTable.createdBy, userId),
+          eq(apiTokenTable.isActive, true),
+        ),
+      )
+      .orderBy(asc(apiTokenTable.id))
+      .for("update");
+
+    if (!locked.length) return 0;
+
+    const deactivated = await tx
+      .update(apiTokenTable)
+      .set({ isActive: false, updatedAt: new Date().toISOString() })
+      .where(
+        inArray(
+          apiTokenTable.id,
+          locked.map(({ id }) => id),
+        ),
+      )
+      .returning({ id: apiTokenTable.id });
+
+    return deactivated.length;
+  });

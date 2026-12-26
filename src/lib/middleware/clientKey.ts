@@ -1,4 +1,5 @@
 import { clientIpKey } from "@omnidotdev/providers";
+import { rateLimit } from "elysia-rate-limit";
 
 /** The bit of Bun's `Server` we use to read the socket address. */
 type IpResolvable = {
@@ -32,4 +33,15 @@ export const clientRateLimitKey = (
     headers: request.headers,
     socketIp: server?.requestIP(request)?.address,
     trustedProxyHops: TRUSTED_PROXY_HOPS,
+  });
+
+/**
+ * The global rate limiter, keyed on the real client (`clientRateLimitKey`).
+ * The limit is high to support concurrent OCI blob uploads
+ */
+export const globalRateLimit = () =>
+  rateLimit({
+    max: 1000,
+    duration: 60_000,
+    generator: (request, server) => clientRateLimitKey(request, server),
   });

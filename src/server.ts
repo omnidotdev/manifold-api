@@ -9,7 +9,6 @@ import { useDisableIntrospection } from "@graphql-yoga/plugin-disable-introspect
 import { trace } from "@opentelemetry/api";
 import { sql } from "drizzle-orm";
 import { Elysia } from "elysia";
-import { rateLimit } from "elysia-rate-limit";
 import { useGrafast } from "grafast/envelop";
 import { makeSchema } from "postgraphile";
 import webhooks from "webhooks";
@@ -50,7 +49,7 @@ import {
   startVulnerabilityScans,
 } from "lib/jobs";
 import mcpRegistryRouter from "lib/mcp/router";
-import { clientRateLimitKey } from "lib/middleware/clientKey";
+import { globalRateLimit } from "lib/middleware/clientKey";
 import npmRouter from "lib/npm/router";
 import { ociRouter } from "lib/oci";
 import { seedTrustedPublishers } from "lib/oidc/seed";
@@ -160,13 +159,7 @@ const app = new Elysia({
   // rate limiting (high limit to support concurrent OCI blob uploads).
   // Keyed on the REAL client IP so it is per-tenant, not one global bucket:
   // behind the Fractal ingress the socket IP is the proxy's
-  .use(
-    rateLimit({
-      max: 1000,
-      duration: 60_000,
-      generator: (request, server) => clientRateLimitKey(request, server),
-    }),
-  )
+  .use(globalRateLimit())
   // health check endpoint
   .get("/health", async () => {
     const storageStatus = await checkStorageStatus(storage);
