@@ -1,15 +1,20 @@
 /**
  * IDP webhook handler for organization lifecycle events.
  *
- * Handles workspace deletions, and member removals and role changes, which end
- * or narrow what the member's `mf_` tokens may do in that workspace.
+ * Handles workspace deletions, member removals and role changes, which end or
+ * narrow what the member's `mf_` tokens may do in that workspace, and account
+ * deletions, which end every token the account minted.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
 
-import { deactivateMemberTokens } from "lib/auth/memberTokens";
+import {
+  deactivateMemberTokens,
+  deleteAccountData,
+  deleteWorkspaceData,
+} from "lib/auth/memberTokens";
 import { AUTH_WEBHOOK_SECRET } from "lib/config/env.config";
 import { authz as defaultAuthz } from "lib/providers";
 
@@ -27,7 +32,17 @@ interface MemberPayload {
   timestamp?: unknown;
 }
 
-type IDPWebhookPayload = OrganizationDeletedPayload | MemberPayload;
+interface UserDeletedPayload {
+  eventType: "user.deleted";
+  userId?: unknown;
+  deletedAt?: unknown;
+  timestamp?: unknown;
+}
+
+type IDPWebhookPayload =
+  | OrganizationDeletedPayload
+  | MemberPayload
+  | UserDeletedPayload;
 
 /** The slice of the authz provider a membership event touches */
 type CachedAuthz = Pick<NonNullable<typeof defaultAuthz>, "invalidateCache">;
@@ -37,43 +52,49 @@ interface IdpWebhookDeps {
   authz?: CachedAuthz;
 }
 
-/**
- * Verify HMAC-SHA256 signature from the IDP.
- */
+/** Ids Gatekeeper issues; anything else is refused before touching data */
+const ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const isId = (value: unknown): value is string =>
+  typeof value === "string" && ID.test(value);
+
+/** Whether `signature` is the hex HMAC-SHA256 of `body` under `secret` */
 const verifySignature = (
-  payload: string,
+  body: string,
   signature: string,
   secret: string,
 ): boolean => {
-  try {
-    const expectedSignature = createHmac("sha256", secret)
-      .update(payload)
-      .digest("hex");
-
-    const signatureBuffer = Buffer.from(signature, "hex");
-    const expectedBuffer = Buffer.from(expectedSignature, "hex");
-
-    if (signatureBuffer.length !== expectedBuffer.length) {
-      return false;
-    }
-
-    return timingSafeEqual(signatureBuffer, expectedBuffer);
-  } catch {
-    return false;
-  }
+  const expected = createHmac("sha256", secret).update(body).digest();
+  const given = Buffer.from(signature, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 };
 
 /**
- * Handle organization deletion.
- * Extend this function to clean up org-scoped resources.
+ * An error, as safe to log: its name and, for a database error, its SQLSTATE.
+ * Never the message, since a failed query's message carries its parameters
+ */
+const describeError = (err: unknown): string => {
+  if (!(err instanceof Error)) return "unknown error";
+
+  const code =
+    (err.cause as { code?: unknown } | undefined)?.code ??
+    (err as { code?: unknown }).code;
+
+  return typeof code === "string" ? `${err.name} (${code})` : err.name;
+};
+
+/**
+ * Handle organization deletion: freeze the workspace's namespaces, deactivate
+ * their tokens and trusted publishers, and delete its audit entries (see
+ * `deleteWorkspaceData`). Published versions stay readable. Idempotent
  */
 const handleOrganizationDeleted = async (
-  payload: OrganizationDeletedPayload,
+  organizationId: string,
+  authz: CachedAuthz | undefined,
 ): Promise<void> => {
-  const { organizationId, deletedAt } = payload;
+  authz?.invalidateCache?.(`organization:${organizationId}:`);
 
-  // No org-scoped resources to clean up yet. Once namespaces/repos
-  // are org-scoped, add cascade deletion or soft-delete here
+  const deleted = await deleteWorkspaceData(organizationId);
 
   // biome-ignore lint/suspicious/noConsole: structured logging
   console.log(
@@ -81,7 +102,7 @@ const handleOrganizationDeleted = async (
       type: "idp_webhook_processed",
       event: "organization.deleted",
       organizationId,
-      deletedAt,
+      ...deleted,
       timestamp: new Date().toISOString(),
     }),
   );
@@ -176,6 +197,33 @@ const handleMemberRoleChanged = (
 };
 
 /**
+ * Handle account deletion: deactivate every token and trusted publisher the
+ * account made and detach it from them (see `deleteAccountData`), and drop
+ * Warden's cached answers about it. Manifold keeps no user row or profile;
+ * namespaces, repositories and published versions belong to their workspace
+ * and stay with it. Idempotent: a redelivery changes nothing
+ */
+const handleUserDeleted = async (
+  userId: string,
+  authz: CachedAuthz | undefined,
+): Promise<void> => {
+  authz?.invalidateCache?.(`${userId}:`);
+
+  const deleted = await deleteAccountData(userId);
+
+  // biome-ignore lint/suspicious/noConsole: structured logging
+  console.log(
+    JSON.stringify({
+      type: "idp_webhook_processed",
+      event: "user.deleted",
+      userId,
+      ...deleted,
+      timestamp: new Date().toISOString(),
+    }),
+  );
+};
+
+/**
  * Build the IDP webhook receiver, parameterized by the signing secret so it
  * can be exercised with an injected secret in tests (the real
  * AUTH_WEBHOOK_SECRET is snapshotted at process boot, see the default export
@@ -191,57 +239,70 @@ export const createIdpWebhook = (
 ) =>
   new Elysia().post(
     "/idp",
-    async ({ request, headers, set }) => {
-      const signature = headers["x-idp-signature"];
-      const eventType = headers["x-idp-event"];
+    async ({ body: rawBody, request, status }) => {
+      // Fail closed: without a configured secret the caller cannot be
+      // authenticated, so reject rather than process an unverified webhook
+      if (!secret) {
+        console.warn(
+          "AUTH_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
+        );
+        return status(503, { error: "Webhook secret not configured" });
+      }
+
+      // The signature covers the raw bytes, so take the body as text: the
+      // global rate limiter's hook makes Elysia parse a JSON body before this
+      // runs, after which `request.text()` fails with "Body already used"
+      const body = typeof rawBody === "string" ? rawBody : "";
+      const signature = request.headers.get("x-idp-signature");
+
+      if (!signature) return status(401, { error: "Missing signature" });
+
+      if (!verifySignature(body, signature, secret))
+        return status(401, { error: "Invalid signature" });
+
+      let event: IDPWebhookPayload;
+      try {
+        event = JSON.parse(body);
+      } catch {
+        return status(400, { error: "Invalid body" });
+      }
+
+      if (typeof event !== "object" || event === null || Array.isArray(event))
+        return status(400, { error: "Invalid body" });
 
       try {
-        const rawBody = await request.text();
-
-        // Fail closed: without a configured secret the caller cannot be
-        // authenticated, so reject rather than process an unverified webhook
-        if (!secret) {
-          console.warn(
-            "AUTH_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
-          );
-          set.status = 503;
-          return { error: "Webhook secret not configured" };
-        }
-
-        if (!signature) {
-          set.status = 401;
-          return { error: "Missing signature" };
-        }
-
-        if (!verifySignature(rawBody, signature, secret)) {
-          set.status = 401;
-          return { error: "Invalid signature" };
-        }
-
-        const body = JSON.parse(rawBody) as IDPWebhookPayload;
-
-        switch (body.eventType) {
+        switch (event.eventType) {
           case "organization.deleted":
-            await handleOrganizationDeleted(body);
+            if (!isId(event.organizationId))
+              return status(400, { error: "Missing organizationId" });
+
+            await handleOrganizationDeleted(event.organizationId, authz);
+            break;
+          case "user.deleted":
+            // A deletion that names nothing is refused, so it is
+            // dead-lettered rather than dropped
+            if (!isId(event.userId))
+              return status(400, { error: "Missing userId" });
+
+            await handleUserDeleted(event.userId, authz);
             break;
           case "member.removed":
           case "member.role_changed": {
-            const { organizationId, userId } = body;
+            const { organizationId, userId } = event;
             if (
               typeof organizationId !== "string" ||
               !organizationId ||
               typeof userId !== "string" ||
               !userId
             ) {
-              set.status = 400;
-              return { error: "Missing organizationId or userId" };
+              return status(400, { error: "Missing organizationId or userId" });
             }
 
-            if (body.eventType === "member.removed") {
+            if (event.eventType === "member.removed") {
               await handleMemberRemoved(
                 organizationId,
                 userId,
-                body.timestamp,
+                event.timestamp,
                 authz,
               );
             } else {
@@ -250,23 +311,19 @@ export const createIdpWebhook = (
             break;
           }
           default:
-            console.warn(`Unknown IDP event type: ${eventType}`);
+            break;
         }
 
-        set.status = 200;
         return { received: true };
       } catch (err) {
-        console.error("Error processing IDP webhook:", err);
-        set.status = 500;
-        return { error: "Internal Server Error" };
+        console.error(
+          `[IDP Webhook] ${event.eventType} failed, Vortex will retry:`,
+          describeError(err),
+        );
+        return status(500, { error: "Internal Server Error" });
       }
     },
-    {
-      headers: t.Object({
-        "x-idp-signature": t.Optional(t.String()),
-        "x-idp-event": t.Optional(t.String()),
-      }),
-    },
+    { parse: "text" },
   );
 
 /**

@@ -50,18 +50,23 @@ const isPersonToken = (createdBy: string): boolean =>
  * provider), so this holds even when an event is missed, and a Warden failure
  * refuses the token.
  *
+ * A token whose creator's account was deleted (`createdBy` null) is always
+ * refused: it can no longer be told apart from a machine token by its creator.
+ *
  * Nothing is checked for a token no person minted, for a namespace that
  * belongs to no workspace (there is no membership to lose), or on an instance
  * without workspaces (`PROTECT_ROUTES` off) or without Warden (warned at boot)
  */
 export const creatorScopeCeiling = async (
   token: {
-    createdBy: string;
+    createdBy: string | null;
     organizationId: string | null;
     scope: TokenScope;
   },
   { authz = defaultAuthz, enforce = protectRoutes }: CreatorCheckDeps = {},
 ): Promise<TokenScope | null> => {
+  if (token.createdBy === null) return null;
+
   if (
     !enforce ||
     !authz ||
@@ -108,7 +113,10 @@ export interface ActiveToken {
   name: string;
   namespaceId: string;
   repositoryId: string | null;
-  /** The token's scope, lowered to what its creator's current role allows */
+  /**
+   * The token's scope, lowered to what its creator's current role allows, and
+   * to `read` in a frozen namespace
+   */
   scope: TokenScope;
   createdBy: string;
   /** Workspace that owns the token's namespace, null when none does */
@@ -120,7 +128,9 @@ export interface ActiveToken {
  * malformed, unknown, deactivated, expired, or its creator no longer holds a
  * role in the namespace's workspace ({@link creatorScopeCeiling}). Every
  * registry and GraphQL path authenticates through this, so none can skip the
- * creator check
+ * creator check. In a namespace frozen by its workspace's deletion every token
+ * acts as `read`, so nothing new is published there while what it published
+ * stays readable
  */
 export const resolveActiveToken = async (
   plaintext: string,
@@ -137,6 +147,7 @@ export const resolveActiveToken = async (
       scope: apiTokenTable.scope,
       createdBy: apiTokenTable.createdBy,
       organizationId: namespaceTable.organizationId,
+      frozenAt: namespaceTable.frozenAt,
     })
     .from(apiTokenTable)
     .innerJoin(namespaceTable, eq(apiTokenTable.namespaceId, namespaceTable.id))
@@ -154,9 +165,13 @@ export const resolveActiveToken = async (
 
   if (!row) return null;
 
+  const { frozenAt, createdBy, ...token } = row;
+  // An authorless token belongs to a deleted account
+  if (createdBy === null) return null;
+
   const scope = await creatorScopeCeiling(
     {
-      createdBy: row.createdBy,
+      createdBy,
       organizationId: row.organizationId,
       scope: row.scope as TokenScope,
     },
@@ -164,7 +179,7 @@ export const resolveActiveToken = async (
   );
   if (!scope) return null;
 
-  return { ...row, scope };
+  return { ...token, createdBy, scope: frozenAt ? "read" : scope };
 };
 
 /** Record that a token authorized a request (best effort, never blocks it) */
