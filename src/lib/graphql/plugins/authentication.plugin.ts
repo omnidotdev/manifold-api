@@ -199,7 +199,7 @@ const createResolveUser =
       };
     } catch (err) {
       if (err instanceof AuthenticationError) {
-        console.error(`[Auth] ${err.code}: ${err.message}`);
+        console.error("[Auth]", err.code);
       } else {
         console.error("[Auth] Unexpected error:", describeError(err));
       }
