@@ -1,4 +1,11 @@
-import { index, pgTable, text, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import {
+  index,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 import { generateDefaultDate, generateDefaultId } from "lib/db/util";
 
@@ -16,6 +23,14 @@ export const namespaceTable = pgTable(
     organizationId: uuid("organization_id"),
     name: text().notNull().unique(),
     description: text(),
+    // When the owning workspace was deleted. A frozen namespace takes no new
+    // publishes (every token acts as `read` in it), and what it already
+    // published stays readable so dependents keep building
+    frozenAt: timestamp({
+      precision: 6,
+      mode: "string",
+      withTimezone: true,
+    }),
     createdAt: generateDefaultDate(),
     updatedAt: generateDefaultDate(),
   },

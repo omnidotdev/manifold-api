@@ -1,0 +1,1 @@
+ALTER TABLE "artifact" ADD CONSTRAINT "artifact_id_repository_id_unique" UNIQUE("id","repository_id");

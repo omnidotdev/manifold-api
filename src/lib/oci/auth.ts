@@ -1,11 +1,12 @@
 import { and, eq } from "drizzle-orm";
 
+import { markTokenUsed, resolveActiveToken } from "lib/auth/activeToken";
 import { checkTokenPermission } from "lib/auth/checkTokenPermission";
 import { isPlatformToken } from "lib/auth/platformTokens";
-import { hashToken, isValidTokenFormat } from "lib/auth/token";
 import { dbPool } from "lib/db";
-import { apiTokenTable, namespaceTable, repositoryTable } from "lib/db/schema";
+import { namespaceTable, repositoryTable } from "lib/db/schema";
 
+import type { CreatorCheckDeps } from "lib/auth/activeToken";
 import type { TokenScope } from "lib/db/schema";
 
 /**
@@ -88,13 +89,8 @@ export interface OciTokenAuth {
  * its most specific credential first and falls back to the next on a refusal,
  * so a refused token would otherwise look in use)
  */
-export const markOciTokenUsed = (auth: OciTokenAuth): void => {
-  void dbPool
-    .update(apiTokenTable)
-    .set({ lastUsedAt: new Date().toISOString() })
-    .where(eq(apiTokenTable.id, auth.id))
-    .catch(() => {});
-};
+export const markOciTokenUsed = (auth: OciTokenAuth): void =>
+  markTokenUsed(auth.id);
 
 /**
  * The token a request acts with: `auth`, except a platform-minted one that
@@ -134,32 +130,27 @@ const extractToken = (authHeader: string | null): string | null => {
 
 /**
  * Authenticate an OCI request's credentials to an active `mf_` token, or null.
- * Accepts Basic (docker) and Bearer. Authenticating alone never marks the
- * token used ({@link markOciTokenUsed})
+ * Accepts Basic (docker) and Bearer. The token must still be backed by its
+ * creator's role in the namespace's workspace (`resolveActiveToken`), and its
+ * scope is what that role allows. Authenticating alone never marks the token
+ * used ({@link markOciTokenUsed})
  */
 export const authenticateOciToken = async (
   authHeader: string | null,
+  deps?: CreatorCheckDeps,
 ): Promise<OciTokenAuth | null> => {
-  const token = extractToken(authHeader);
-  if (!token || !isValidTokenFormat(token)) return null;
+  const extracted = extractToken(authHeader);
+  if (!extracted) return null;
 
-  const hash = hashToken(token);
-  const [row] = await dbPool
-    .select()
-    .from(apiTokenTable)
-    .where(
-      and(eq(apiTokenTable.tokenHash, hash), eq(apiTokenTable.isActive, true)),
-    )
-    .limit(1);
-  if (!row) return null;
-  if (row.expiresAt && new Date(row.expiresAt) < new Date()) return null;
+  const token = await resolveActiveToken(extracted, deps);
+  if (!token) return null;
 
   return {
-    id: row.id,
-    namespaceId: row.namespaceId,
-    repositoryId: row.repositoryId,
-    scope: row.scope as TokenScope,
-    platform: isPlatformToken(row.createdBy),
+    id: token.id,
+    namespaceId: token.namespaceId,
+    repositoryId: token.repositoryId,
+    scope: token.scope,
+    platform: isPlatformToken(token.createdBy),
   };
 };
 

@@ -1,0 +1,1 @@
+ALTER TABLE "tag" ADD CONSTRAINT "tag_artifact_in_repository_fk" FOREIGN KEY ("artifact_id","repository_id") REFERENCES "public"."artifact"("id","repository_id") ON DELETE cascade ON UPDATE no action;

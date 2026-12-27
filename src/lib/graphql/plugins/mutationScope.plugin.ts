@@ -3,16 +3,18 @@ import { GraphQLError, getArgumentValues } from "graphql";
 
 import { protectRoutes } from "lib/config/env.config";
 import {
-  apiTokenTable,
   artifactTable,
   namespaceTable,
   repositoryTable,
   tagTable,
 } from "lib/db/schema";
+import {
+  selectOperation,
+  uncheckableOperation,
+} from "lib/graphql/selectedOperation";
 import { authz as defaultAuthz } from "lib/providers";
 import { isReservedNamespace } from "lib/registry/reservedNames";
 
-import type { FieldNode } from "graphql";
 import type { Plugin } from "graphql-yoga";
 import type {
   ContextObserver,
@@ -118,18 +120,64 @@ const orgOfTag = async (
   return row?.organizationId ?? null;
 };
 
-const orgOfApiToken = async (
+/**
+ * Whether an artifact belongs to a repository. Either id missing counts as a
+ * match, so an incomplete input is left to fail on its own
+ */
+const artifactInRepository = async (
   db: Db,
-  tokenId: string | undefined,
-): Promise<string | null> => {
-  if (!tokenId) return null;
+  artifactId: unknown,
+  repositoryId: unknown,
+): Promise<boolean> => {
+  if (typeof artifactId !== "string" || typeof repositoryId !== "string") {
+    return true;
+  }
   const [row] = await db
-    .select({ organizationId: namespaceTable.organizationId })
-    .from(apiTokenTable)
-    .innerJoin(namespaceTable, eq(apiTokenTable.namespaceId, namespaceTable.id))
-    .where(eq(apiTokenTable.id, tokenId))
+    .select({ repositoryId: artifactTable.repositoryId })
+    .from(artifactTable)
+    .where(eq(artifactTable.id, artifactId))
     .limit(1);
-  return row?.organizationId ?? null;
+  return row?.repositoryId === repositoryId;
+};
+
+/**
+ * Whether a tag create or update would point a tag at an artifact of another
+ * repository. A tag names a version of its own repository, and every registry
+ * read resolves a tag inside the repository it is pulled from, so a tag on a
+ * foreign artifact would serve that artifact under the tag's repository
+ */
+const tagLeavesItsRepository = async (
+  db: Db,
+  mutation: string,
+  input: Record<string, unknown>,
+): Promise<boolean> => {
+  if (mutation === "createTag") {
+    const tag = asRecord(input.tag);
+    return !(await artifactInRepository(db, tag.artifactId, tag.repositoryId));
+  }
+  if (mutation !== "updateTag") return false;
+
+  const patch = asRecord(input.patch);
+  if (patch.artifactId === undefined && patch.repositoryId === undefined) {
+    return false;
+  }
+  if (typeof input.rowId !== "string") return false;
+  const [current] = await db
+    .select({
+      artifactId: tagTable.artifactId,
+      repositoryId: tagTable.repositoryId,
+    })
+    .from(tagTable)
+    .where(eq(tagTable.id, input.rowId))
+    .limit(1);
+  // a missing tag fails as the mutation's own not-found
+  if (!current) return false;
+
+  return !(await artifactInRepository(
+    db,
+    patch.artifactId ?? current.artifactId,
+    patch.repositoryId ?? current.repositoryId,
+  ));
 };
 
 /**
@@ -158,18 +206,12 @@ const RESOLVERS: Record<string, TargetResolver> = {
 
   createArtifact: (db, input) =>
     orgOfRepository(db, asRecord(input.artifact).repositoryId as string),
-  updateArtifact: (db, input) => orgOfArtifact(db, input.rowId as string),
   deleteArtifact: (db, input) => orgOfArtifact(db, input.rowId as string),
 
   createTag: (db, input) =>
     orgOfRepository(db, asRecord(input.tag).repositoryId as string),
   updateTag: (db, input) => orgOfTag(db, input.rowId as string),
   deleteTag: (db, input) => orgOfTag(db, input.rowId as string),
-
-  createApiToken: (db, input) =>
-    orgOfNamespace(db, asRecord(input.apiToken).namespaceId as string),
-  updateApiToken: (db, input) => orgOfApiToken(db, input.rowId as string),
-  deleteApiToken: (db, input) => orgOfApiToken(db, input.rowId as string),
 };
 
 /**
@@ -214,16 +256,14 @@ const ORG_REQUIRED_MUTATIONS = new Set(["createNamespace"]);
 
 /**
  * Ownership-moving patch fields. An update that repoints a row's owning parent
- * (a repository into another namespace, an artifact or tag onto another
- * repository) must land in an org the caller also belongs to, or it would
- * plant or transfer rows across tenants. A namespace's own organization is
+ * (a repository into another namespace, a tag onto another repository) must
+ * land in an org the caller also belongs to, or it would plant or transfer
+ * rows across tenants. A namespace's own organization is
  * never patchable (see the namespace org guard below)
  */
 const PATCH_TARGETS: Record<string, TargetResolver> = {
   updateRepository: (db, input) =>
     orgOfNamespace(db, asRecord(input.patch).namespaceId as string),
-  updateArtifact: (db, input) =>
-    orgOfRepository(db, asRecord(input.patch).repositoryId as string),
   updateTag: (db, input) =>
     orgOfRepository(db, asRecord(input.patch).repositoryId as string),
 };
@@ -245,6 +285,8 @@ const SCOPED_ENTITIES = new Set([
   "NpmMetadatum",
   "CargoMetadatum",
   "ScanResult",
+  // hidden from the schema (tokens are managed via `/api/tokens`); listed so
+  // its mutations stay denied if the table is ever exposed again
   "ApiToken",
 ]);
 
@@ -272,8 +314,6 @@ const ADMIN_MUTATIONS = new Set([
   "deleteNamespace",
   "deleteNamespaceByName",
   "deleteRepository",
-  "createApiToken",
-  "deleteApiToken",
 ]);
 
 /** Extract the entity name from an auto-CRUD mutation field name. */
@@ -328,24 +368,24 @@ const createMutationScopePlugin = ({
     };
     if (!observer) return;
 
-    const operation = args.document.definitions.find(
-      (d: { kind: string }): boolean => d.kind === "OperationDefinition",
-    ) as
-      | {
-          operation: string;
-          selectionSet: {
-            selections: Array<{ kind: string; name: { value: string } }>;
-          };
-        }
-      | undefined;
-    if (!operation || operation.operation !== "mutation") return;
+    const { operation, fields, hasFragments } = selectOperation(
+      args.document,
+      args.operationName,
+    );
+    if (!operation) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
+    if (operation.operation !== "mutation") return;
+    if (hasFragments) {
+      setResultAndStopExecution({ errors: [uncheckableOperation()] });
+      return;
+    }
 
     const orgs = observer.organizations ?? [];
     const mutationFields = args.schema.getMutationType()?.getFields() ?? {};
 
-    for (const selection of operation.selectionSet.selections) {
-      if (selection.kind !== "Field") continue;
-
+    for (const selection of fields) {
       const name = selection.name.value;
       const entity = entityOf(name);
       const fieldDef = mutationFields[name];
@@ -359,7 +399,7 @@ const createMutationScopePlugin = ({
           input = asRecord(
             getArgumentValues(
               fieldDef,
-              selection as unknown as FieldNode,
+              selection,
               args.variableValues as Record<string, unknown> | undefined,
             ).input,
           );
@@ -441,6 +481,13 @@ const createMutationScopePlugin = ({
       // a resolvable target in another org is rejected; an unresolvable target
       // (missing row/namespace) falls through to the mutation's natural error
       if (targetOrg && !orgs.includes(targetOrg)) {
+        setResultAndStopExecution({ errors: [forbidden()] });
+        return;
+      }
+
+      // A tag only ever names an artifact of its own repository, whichever
+      // repository and artifact the input or patch names
+      if (await tagLeavesItsRepository(db, name, input)) {
         setResultAndStopExecution({ errors: [forbidden()] });
         return;
       }

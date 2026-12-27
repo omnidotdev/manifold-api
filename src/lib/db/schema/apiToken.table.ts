@@ -39,8 +39,10 @@ export const apiTokenTable = pgTable(
     }),
     // permission level: read, write, admin
     scope: text().notNull().default("read"),
-    // user who created this token (OIDC sub claim)
-    createdBy: text().notNull(),
+    // who minted this token: a person's Gatekeeper user id, or a machine
+    // prefix (`broker:`, `system:`, `oidc:`, `script:`). Null once the person's
+    // account is deleted (the token is deactivated with it)
+    createdBy: text(),
     // optional description
     description: text(),
     // soft revocation flag

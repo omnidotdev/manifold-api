@@ -68,7 +68,14 @@ export const tarballHandler = async (
   const [tagRow] = await dbPool
     .select({ artifact: artifactTable })
     .from(tagTable)
-    .innerJoin(artifactTable, eq(tagTable.artifactId, artifactTable.id))
+    // a tag only ever resolves to an artifact of its own repository
+    .innerJoin(
+      artifactTable,
+      and(
+        eq(tagTable.artifactId, artifactTable.id),
+        eq(artifactTable.repositoryId, tagTable.repositoryId),
+      ),
+    )
     .where(and(eq(tagTable.repositoryId, repo.id), eq(tagTable.name, version)))
     .limit(1);
   if (!tagRow) {

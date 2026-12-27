@@ -21,6 +21,7 @@ type Tier = (typeof TIERS)[number];
  * The SSOT is omni-api `planConfigs.ts` (Manifold tiers), which Aether serves
  * as entitlements. Keep these aligned with it
  */
+// catalog-snapshot: manifold max_private_repos max_namespaces max_api_tokens max_webhooks max_storage_bytes max_bandwidth_bytes_per_month audit_logs audit_log_export sso_enabled (omni-api planConfigs.ts)
 const DEFAULT_LIMITS: Record<string, Partial<Record<Tier, number>>> = {
   max_private_repos: { free: 3, pro: -1, team: -1 },
   max_namespaces: { free: 1, pro: 10, team: -1 },

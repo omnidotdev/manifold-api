@@ -10,6 +10,8 @@ import createAuthenticationPlugin from "lib/graphql/plugins/authentication.plugi
 import { storage } from "lib/storage";
 import { checkStorageStatus } from "lib/storage/health";
 
+import type { GatekeeperTokenCheck } from "lib/auth/gatekeeperToken";
+
 export const makeElysiaApp = () => {
   const app = new Elysia();
 
@@ -37,7 +39,11 @@ const toRequest = (input: Request | URL | string, init?: RequestInit) =>
     ? input
     : new Request(typeof input === "string" ? input : input.toString(), init);
 
-export const makeYogaServer = (opts?: { headers?: Record<string, string> }) => {
+export const makeYogaServer = (opts?: {
+  headers?: Record<string, string>;
+  /** Gatekeeper access token check override, e.g. one in `enforce` mode */
+  verifyToken?: GatekeeperTokenCheck;
+}) => {
   const { pool, db } = globalThis.__TEST_DATABASE__;
   const withPgClient = createWithPgClient({ pool });
 
@@ -46,7 +52,7 @@ export const makeYogaServer = (opts?: { headers?: Record<string, string> }) => {
     // useGrafast is required for the Postgraphile plans to execute; without it
     // every connection silently resolves to null
     plugins: [
-      createAuthenticationPlugin(),
+      createAuthenticationPlugin(opts?.verifyToken),
       useParserCache(),
       useValidationCache(),
       useGrafast(),

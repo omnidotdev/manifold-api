@@ -20,7 +20,8 @@ import type { SchemaSurfacePolicy } from "@omnidotdev/providers/graphql-surface"
  * be one of the caller's, an ownership-moving patch must land in one too, a
  * namespace never changes organization, and the `*ById` node-id variants have
  * no resolver so they are always denied.
- * Registry trust and catalog tables are not in the schema at all
+ * Registry trust and catalog tables and API tokens are not in the schema at
+ * all
  */
 const ORG_READ = "public rows or caller's orgs via OrgScopePlugin";
 const ORG_WRITE = "caller is a member of the target org (mutationScope)";
@@ -62,8 +63,6 @@ const POLICY: SchemaSurfacePolicy = {
       "schemaMetadata",
       "scanResult",
       "scanResults",
-      "apiToken",
-      "apiTokens",
     ]),
   },
   Mutation: {
@@ -80,9 +79,7 @@ const POLICY: SchemaSurfacePolicy = {
     updateRepositoryById: DENIED,
     deleteRepositoryById: DENIED,
     createArtifact: ORG_WRITE,
-    updateArtifact: MOVE,
     deleteArtifact: ORG_WRITE,
-    updateArtifactById: DENIED,
     deleteArtifactById: DENIED,
     createTag: ORG_WRITE,
     updateTag: MOVE,

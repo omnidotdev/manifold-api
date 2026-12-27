@@ -250,9 +250,9 @@ describe("GraphQL tenant isolation (reads)", () => {
   test("every org-scoped read executes without a SQL error for a member", async () => {
     await seed();
 
-    // Exercises each wrapper shape (repository-child, artifact-child,
-    // api-token) so a wrong foreign-key column surfaces as a SQL error even
-    // against empty child tables
+    // Exercises each rule shape (repository-child, artifact-child) so a wrong
+    // foreign-key column surfaces as a SQL error even against empty child
+    // tables
     const result = await ctx.graphqlAs(orgBMember).execute(/* GraphQL */ `
       {
         repositories { totalCount }
@@ -267,7 +267,6 @@ describe("GraphQL tenant isolation (reads)", () => {
         containerMetadata { totalCount }
         wasmMetadata { totalCount }
         schemaMetadata { totalCount }
-        apiTokens { totalCount }
       }
     `);
 

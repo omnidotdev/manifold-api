@@ -1,6 +1,6 @@
+import { selectOperation } from "lib/graphql/selectedOperation";
 import logAuditEvent from "lib/logging/logAuditEvent";
 
-import type { DefinitionNode, FieldNode, SelectionNode } from "graphql";
 import type { Plugin } from "graphql-yoga";
 import type { ContextObserver } from "lib/graphql/createGraphqlContext";
 
@@ -11,21 +11,14 @@ const createAuditLogPlugin = (): Plugin => ({
   onExecute({ args }) {
     const observer = (args.contextValue as { observer?: ContextObserver })
       .observer;
-    const operationType = args.document.definitions.find(
-      (d: DefinitionNode) => d.kind === "OperationDefinition",
+    const { operation, fields } = selectOperation(
+      args.document,
+      args.operationName,
     );
+    if (!operation || operation.operation !== "mutation") return;
 
-    if (
-      !operationType ||
-      operationType.kind !== "OperationDefinition" ||
-      operationType.operation !== "mutation"
-    ) {
-      return;
-    }
-
-    const mutationNames = operationType.selectionSet.selections
-      .filter((s: SelectionNode) => s.kind === "Field")
-      .map((s: SelectionNode) => (s as FieldNode).name.value);
+    // every root field of the operation that runs, fragments included
+    const mutationNames = fields.map((field) => field.name.value);
 
     for (const name of mutationNames) {
       logAuditEvent(

@@ -22,7 +22,10 @@ export const {
   CLAIMS_NAMESPACE = "https://manifold.omni.dev/@omni/claims",
   GRAPHQL_MAX_COMPLEXITY_COST,
   CORS_ALLOWED_ORIGINS,
-  /** Secret for verifying auth webhook signatures */
+  /**
+   * Secret Vortex signs Gatekeeper identity events with (`x-idp-signature`
+   * on POST /webhooks/idp). Unset, the webhook refuses every delivery
+   */
   AUTH_WEBHOOK_SECRET,
   /** Secret for verifying billing webhook signatures */
   BILLING_WEBHOOK_SECRET,
@@ -38,12 +41,27 @@ export const {
    */
   AUTHZ_SERVICE_KEY,
   /**
-   * Audience (RFC 8707 resource) a JWT access token must name to reach the
-   * federation admin routes, e.g. https://api.manifold.omni.dev. Unset, those
-   * routes accept only opaque access tokens, which Gatekeeper's userinfo
-   * verifies
+   * Audiences (RFC 8707 resources, comma-separated) a Gatekeeper JWT access
+   * token must name one of, on GraphQL, the token routes and the federation
+   * admin routes: this API's own, plus the billing resource manifold-app signs
+   * in with. Gatekeeper mints one audience per token and manifold-app's token
+   * also calls billing, so billing stays here until Gatekeeper can mint a
+   * token for both or manifold-app gets its own resource
    */
-  AUTH_AUDIENCE,
+  AUTH_AUDIENCE = "https://api.manifold.omni.dev,https://api.billing.omni.dev",
+  /**
+   * `log` (default when unset) accepts a JWT issued for another API on GraphQL
+   * and the token routes and logs one warning per audience and client;
+   * `enforce` refuses it. The federation admin routes always enforce
+   */
+  AUTH_AUDIENCE_MODE,
+  /**
+   * First-party OAuth client ids (comma-separated) whose opaque access tokens
+   * the federation admin routes accept. Unset accepts an opaque token from any
+   * client there. GraphQL refuses opaque tokens, and the token routes refuse
+   * them in `enforce` mode (and log them in `log`)
+   */
+  AUTH_CLIENT_IDS,
   /** Enable authorization checks */
 
   /** Protect GraphQL routes (require authentication) */
@@ -276,6 +294,14 @@ if (!BILLING_BASE_URL)
   console.warn("BILLING_BASE_URL not set, billing disabled");
 if (!AUTHZ_API_URL)
   console.warn("AUTHZ_API_URL not set, authorization disabled");
+if (!AUTHZ_API_URL)
+  console.warn(
+    "AUTHZ_API_URL not set, API token creator membership checks disabled",
+  );
+if (!AUTH_WEBHOOK_SECRET)
+  console.warn(
+    "AUTH_WEBHOOK_SECRET not set, identity webhooks (deactivating a removed member's API tokens) disabled",
+  );
 if (AUTHZ_API_URL && !AUTHZ_SERVICE_KEY)
   console.warn(
     "AUTHZ_SERVICE_KEY not set, Warden permission checks will fail authentication and admin-gated actions will be denied",

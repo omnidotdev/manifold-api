@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
 
 import { BILLING_WEBHOOK_SECRET } from "lib/config/env.config";
 import { billing } from "lib/providers";
@@ -17,31 +17,23 @@ interface BillingWebhookPayload {
   billingAccountId?: string;
 }
 
-/**
- * Verify HMAC-SHA256 signature from the billing service.
- */
+/** Whether `signature` is the hex HMAC-SHA256 of `body` under `secret` */
 const verifySignature = (
-  payload: string,
+  body: string,
   signature: string,
   secret: string,
 ): boolean => {
-  try {
-    const expectedSignature = createHmac("sha256", secret)
-      .update(payload)
-      .digest("hex");
-
-    const signatureBuffer = Buffer.from(signature, "hex");
-    const expectedBuffer = Buffer.from(expectedSignature, "hex");
-
-    if (signatureBuffer.length !== expectedBuffer.length) {
-      return false;
-    }
-
-    return timingSafeEqual(signatureBuffer, expectedBuffer);
-  } catch {
-    return false;
-  }
+  const expected = createHmac("sha256", secret).update(body).digest();
+  const given = Buffer.from(signature, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
 };
+
+/** Entitlement events this route acts on */
+const ENTITLEMENT_EVENTS = new Set([
+  "entitlement.created",
+  "entitlement.updated",
+  "entitlement.deleted",
+]);
 
 /**
  * Build the billing webhook receiver, parameterized by the signing secret so
@@ -50,64 +42,57 @@ const verifySignature = (
  * export below).
  *
  * This handler:
- * 1. Verifies HMAC-SHA256 signature
- * 2. Invalidates local billing cache
+ * 1. Verifies the HMAC-SHA256 signature of the raw body (an unset secret is a
+ *    503, an unsigned or wrongly signed delivery a 401)
+ * 2. Invalidates the local billing cache for the entitlement's entity (one
+ *    without its entity is a 400)
  */
 export const createBillingWebhook = (secret: string | undefined) =>
   new Elysia().post(
     "/billing",
-    async ({ request, headers, set }) => {
-      const signature = headers["x-billing-signature"];
-
-      try {
-        const rawBody = await request.text();
-
-        // Fail closed: without a configured secret the caller cannot be
-        // authenticated, so reject rather than process an unverified webhook
-        if (!secret) {
-          console.warn(
-            "BILLING_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
-          );
-          set.status = 503;
-          return { error: "Webhook secret not configured" };
-        }
-
-        if (!signature) {
-          set.status = 401;
-          return { error: "Missing signature" };
-        }
-
-        if (!verifySignature(rawBody, signature, secret)) {
-          set.status = 401;
-          return { error: "Invalid signature" };
-        }
-
-        const body = JSON.parse(rawBody) as BillingWebhookPayload;
-
-        // Handle events - invalidate local cache
-        switch (body.eventType) {
-          case "entitlement.created":
-          case "entitlement.updated":
-          case "entitlement.deleted":
-            billing?.invalidateCache?.(body.entityType, body.entityId);
-            break;
-          default:
-            break;
-        }
-
-        set.status = 200;
-        return { received: true };
-      } catch (err) {
-        console.error("Error processing billing webhook:", err);
-        set.status = 500;
-        return { error: "Internal Server Error" };
+    ({ body: rawBody, request, status }) => {
+      // Fail closed: without a configured secret the caller cannot be
+      // authenticated, so reject rather than process an unverified webhook
+      if (!secret) {
+        console.warn(
+          "BILLING_WEBHOOK_SECRET not set, rejecting unverifiable webhook",
+        );
+        return status(503, { error: "Webhook secret not configured" });
       }
+
+      // The signature covers the raw bytes, so take the body as text: the
+      // global rate limiter's hook makes Elysia parse a JSON body before this
+      // runs, after which `request.text()` fails with "Body already used"
+      const body = typeof rawBody === "string" ? rawBody : "";
+      const signature = request.headers.get("x-billing-signature");
+
+      if (!signature) return status(401, { error: "Missing signature" });
+
+      if (!verifySignature(body, signature, secret))
+        return status(401, { error: "Invalid signature" });
+
+      let event: Partial<BillingWebhookPayload>;
+      try {
+        event = JSON.parse(body);
+      } catch {
+        return status(400, { error: "Invalid body" });
+      }
+
+      if (typeof event !== "object" || event === null || Array.isArray(event))
+        return status(400, { error: "Invalid body" });
+
+      if (!ENTITLEMENT_EVENTS.has(String(event.eventType)))
+        return { received: true };
+
+      const { entityType, entityId } = event;
+      if (typeof entityType !== "string" || typeof entityId !== "string")
+        return status(400, { error: "Missing entityType or entityId" });
+
+      billing?.invalidateCache?.(entityType, entityId);
+
+      return { received: true };
     },
-    {
-      headers: t.Object({
-        "x-billing-signature": t.Optional(t.String()),
-      }),
-    },
+    { parse: "text" },
   );
 
 /**
