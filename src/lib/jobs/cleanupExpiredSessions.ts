@@ -2,7 +2,7 @@ import { lt } from "drizzle-orm";
 
 import { dbPool } from "lib/db";
 import { uploadSessionTable } from "lib/db/schema";
-import { logSafeError } from "lib/logging/logSafeError";
+import describeError from "lib/logging/describeError";
 import { cleanupSession } from "lib/oci/chunkStore";
 
 /** Default cleanup interval: 1 hour */
@@ -53,7 +53,7 @@ const startSessionCleanup = (
     } catch (err) {
       console.error(
         "[cleanup] Failed to clean expired sessions:",
-        logSafeError(err),
+        describeError(err),
       );
     }
   };

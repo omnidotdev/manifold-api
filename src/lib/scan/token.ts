@@ -1,5 +1,3 @@
-import { logSafeError } from "lib/logging/logSafeError";
-
 /**
  * @file Short-lived read tokens the scan worker pulls each image with.
  *
@@ -15,6 +13,7 @@ import { eq } from "drizzle-orm";
 import { generateApiToken } from "lib/auth/token";
 import { dbPool } from "lib/db";
 import { apiTokenTable } from "lib/db/schema";
+import describeError from "lib/logging/describeError";
 
 /**
  * `createdBy` of every scan token: a platform token
@@ -67,7 +66,10 @@ export const withScanToken = async <T>(
       .set({ isActive: false, updatedAt: new Date().toISOString() })
       .where(eq(apiTokenTable.id, token.id))
       .catch((err) =>
-        console.error("[scan] Failed to revoke scan token:", logSafeError(err)),
+        console.error(
+          "[scan] Failed to revoke scan token:",
+          describeError(err),
+        ),
       );
   }
 };

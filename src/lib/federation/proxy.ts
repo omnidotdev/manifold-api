@@ -1,5 +1,3 @@
-import { logSafeError } from "lib/logging/logSafeError";
-
 /**
  * Federation proxy.
  * Intercepts requests for federated namespaces, checks cache,
@@ -16,6 +14,7 @@ import { dbPool } from "lib/db";
 import { federatedSkillCacheTable, federatedSourceTable } from "lib/db/schema";
 import { getSkillContent } from "lib/federation/clawhubClient";
 import { autoVetSkill } from "lib/federation/vetting";
+import describeError from "lib/logging/describeError";
 
 import type {
   FederatedArtifactResult,
@@ -182,7 +181,7 @@ const revalidateInBackground = (
   ).catch((err) => {
     console.error(
       `[federation] Background revalidation failed for ${slug}:`,
-      logSafeError(err),
+      describeError(err),
     );
   });
 };

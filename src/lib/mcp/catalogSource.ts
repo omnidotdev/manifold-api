@@ -1,3 +1,6 @@
+import describeError from "lib/logging/describeError";
+import namedError from "lib/logging/namedError";
+
 import type { CatalogMcpServer, ResolvedMcpServer } from "lib/mcp/types";
 
 /** Public MCP servers from the Omni catalog, a page at a time */
@@ -133,13 +136,18 @@ export const fetchCatalogServers = async (
     });
 
     if (!response.ok) {
-      throw new Error(`catalog request failed (${response.status})`);
+      throw namedError(
+        "CatalogRequestFailed",
+        `catalog request failed (${response.status})`,
+        response.status,
+      );
     }
 
     const body = (await response.json()) as McpServersPage;
 
     if (body.errors?.length) {
-      throw new Error(
+      throw namedError(
+        "CatalogQueryFailed",
         `catalog query failed: ${body.errors.map((e) => e.message).join("; ")}`,
       );
     }
@@ -260,7 +268,7 @@ export const createCatalogSource = ({
 
         console.warn(
           "[mcp-registry] Catalog refresh failed, serving the last snapshot:",
-          err,
+          describeError(err),
         );
         snapshot.fetchedAt = now() - ttlMs + RETRY_AFTER_FAILURE_MS;
 

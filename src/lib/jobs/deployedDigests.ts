@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
 
+import describeError from "lib/logging/describeError";
+import namedError from "lib/logging/namedError";
+
 /**
  * @file Resolve the images the Fractal cluster is using right now, so tag
  * retention never deletes one a pod could need to pull again.
@@ -202,7 +205,14 @@ export const getInUseImages = async (): Promise<InUseImages | null> => {
         // Bun reads `tls` to trust the in-cluster CA for this request
         tls: { ca },
       } as RequestInit & { tls: { ca: string } });
-      if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+      if (!response.ok) {
+        console.warn(`[retention] listing ${path}: HTTP ${response.status}`);
+        throw namedError(
+          "ListingFailed",
+          `${path}: HTTP ${response.status}`,
+          response.status,
+        );
+      }
       const body = (await response.json()) as {
         items?: T[];
         metadata?: { continue?: string };
@@ -222,7 +232,10 @@ export const getInUseImages = async (): Promise<InUseImages | null> => {
     }
     return classifyImageRefs(refs);
   } catch (err) {
-    console.warn("[retention] could not list in-use images:", err);
+    console.warn(
+      "[retention] could not list in-use images:",
+      describeError(err),
+    );
     return null;
   }
 };

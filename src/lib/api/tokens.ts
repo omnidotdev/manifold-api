@@ -13,6 +13,7 @@ import {
   repositoryTable,
 } from "lib/db/schema";
 import { orgIdsFromClaims } from "lib/graphql/plugins/authentication.plugin";
+import describeError from "lib/logging/describeError";
 import { authz as defaultAuthz } from "lib/providers";
 
 import type { GatekeeperTokenCheck } from "lib/auth/gatekeeperToken";
@@ -103,7 +104,7 @@ const isWorkspaceAdmin = async (
   } catch (err) {
     console.error(
       "[Tokens] Workspace role check failed, refusing:",
-      err instanceof Error ? err.message : err,
+      describeError(err),
     );
     return false;
   }

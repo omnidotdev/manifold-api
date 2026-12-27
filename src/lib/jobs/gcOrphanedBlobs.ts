@@ -2,7 +2,7 @@ import { and, inArray, isNotNull } from "drizzle-orm";
 
 import { dbPool } from "lib/db";
 import { artifactTable, tagTable } from "lib/db/schema";
-import { logSafeError } from "lib/logging/logSafeError";
+import describeError from "lib/logging/describeError";
 import { storage } from "lib/storage";
 import { getInUseImages } from "./deployedDigests";
 
@@ -244,7 +244,7 @@ const startBlobGc = (intervalMs: number = DEFAULT_INTERVAL_MS): Timer => {
     } catch (err) {
       console.error(
         "[gc] Failed to collect orphaned blobs:",
-        logSafeError(err),
+        describeError(err),
       );
     }
   };

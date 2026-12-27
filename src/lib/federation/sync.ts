@@ -1,5 +1,3 @@
-import { logSafeError } from "lib/logging/logSafeError";
-
 /**
  * Background sync job for federated sources.
  * Pre-populates cache with popular skills from upstream registries.
@@ -16,6 +14,7 @@ import { dbPool } from "lib/db";
 import { federatedSourceTable } from "lib/db/schema";
 import { listSkills } from "lib/federation/clawhubClient";
 import { fetchAndCache } from "lib/federation/proxy";
+import describeError from "lib/logging/describeError";
 
 /** Default sync interval: 6 hours */
 const DEFAULT_INTERVAL_MS = Number(FEDERATION_SYNC_INTERVAL_MS) || 21_600_000;
@@ -65,7 +64,7 @@ const syncFederatedSources = async (): Promise<number> => {
         } catch (err) {
           console.error(
             `[federation-sync] Failed to cache skill "${skill.slug}" from ${source.namespace}:`,
-            logSafeError(err),
+            describeError(err),
           );
         }
       }
@@ -78,7 +77,7 @@ const syncFederatedSources = async (): Promise<number> => {
     } catch (err) {
       console.error(
         `[federation-sync] Failed to sync source ${source.namespace}:`,
-        logSafeError(err),
+        describeError(err),
       );
     }
   }
@@ -103,7 +102,7 @@ const startFederationSync = (
         console.log(`[federation-sync] Completed: ${count} skill(s) synced`);
       }
     } catch (err) {
-      console.error("[federation-sync] Sync run failed:", logSafeError(err));
+      console.error("[federation-sync] Sync run failed:", describeError(err));
     }
   };
 
