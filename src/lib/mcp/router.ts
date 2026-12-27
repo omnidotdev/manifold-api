@@ -5,6 +5,7 @@ import {
   MCP_CATALOG_TTL_MS,
   MCP_CATALOG_URL,
 } from "lib/config/env.config";
+import describeError from "lib/logging/describeError";
 import { createCatalogSource } from "lib/mcp/catalogSource";
 import {
   RegistryError,
@@ -90,7 +91,7 @@ const respond = async <T>(
       return { error: err.message };
     }
 
-    console.error("[mcp-registry] Request failed:", err);
+    console.error("[mcp-registry] Request failed:", describeError(err));
     set.status = 503;
 
     return { error: "Registry temporarily unavailable" };

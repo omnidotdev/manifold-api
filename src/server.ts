@@ -40,6 +40,7 @@ import {
   createBillingPlugin,
   createMutationScopePlugin,
   createScopeEnforcementPlugin,
+  useSafeQueryErrors,
 } from "lib/graphql/plugins";
 import {
   startBlobGc,
@@ -48,6 +49,7 @@ import {
   startTagRetention,
   startVulnerabilityScans,
 } from "lib/jobs";
+import safeYogaLogger from "lib/logging/safeYogaLogger";
 import mcpRegistryRouter from "lib/mcp/router";
 import { globalRateLimit } from "lib/middleware/clientKey";
 import npmRouter from "lib/npm/router";
@@ -226,6 +228,8 @@ const app = new Elysia({
       schema,
       context: createGraphqlContext,
       graphiql: isDevEnv,
+      // without the messages of the errors it masks
+      logging: safeYogaLogger,
       plugins: [
         ...armorPlugin,
         createAuthenticationPlugin(),
@@ -235,6 +239,8 @@ const app = new Elysia({
         createAuditLogPlugin(),
         // disable GraphQL schema introspection in production to mitigate reverse engineering
         isProdEnv && useDisableIntrospection(),
+        // before the trace records errors
+        useSafeQueryErrors(),
         // Record operation names and timing only: variables, results, the
         // document, and resolver args carry secrets and personal data. The global
         // provider is passed so spans never fall back to the plugin's console

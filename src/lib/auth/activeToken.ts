@@ -4,6 +4,7 @@ import { hashToken, isValidTokenFormat } from "lib/auth/token";
 import { protectRoutes } from "lib/config/env.config";
 import { dbPool } from "lib/db";
 import { apiTokenTable, namespaceTable } from "lib/db/schema";
+import describeError from "lib/logging/describeError";
 import { authz as defaultAuthz } from "lib/providers";
 
 import type { TokenScope } from "lib/db/schema";
@@ -101,7 +102,7 @@ export const creatorScopeCeiling = async (
   } catch (err) {
     console.error(
       "[Auth] Token creator role check failed, refusing the token:",
-      err instanceof Error ? err.message : err,
+      describeError(err),
     );
     return null;
   }
@@ -188,5 +189,7 @@ export const markTokenUsed = (id: string): void => {
     .update(apiTokenTable)
     .set({ lastUsedAt: new Date().toISOString() })
     .where(eq(apiTokenTable.id, id))
-    .catch((err) => console.error("[Auth] Failed to update lastUsedAt:", err));
+    .catch((err) =>
+      console.error("[Auth] Failed to update lastUsedAt:", describeError(err)),
+    );
 };

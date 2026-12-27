@@ -16,6 +16,7 @@ import {
   deleteWorkspaceData,
 } from "lib/auth/memberTokens";
 import { AUTH_WEBHOOK_SECRET } from "lib/config/env.config";
+import describeError from "lib/logging/describeError";
 import { authz as defaultAuthz } from "lib/providers";
 
 interface OrganizationDeletedPayload {
@@ -67,20 +68,6 @@ const verifySignature = (
   const expected = createHmac("sha256", secret).update(body).digest();
   const given = Buffer.from(signature, "hex");
   return given.length === expected.length && timingSafeEqual(given, expected);
-};
-
-/**
- * An error, as safe to log: its name and, for a database error, its SQLSTATE.
- * Never the message, since a failed query's message carries its parameters
- */
-const describeError = (err: unknown): string => {
-  if (!(err instanceof Error)) return "unknown error";
-
-  const code =
-    (err.cause as { code?: unknown } | undefined)?.code ??
-    (err as { code?: unknown }).code;
-
-  return typeof code === "string" ? `${err.name} (${code})` : err.name;
 };
 
 /**

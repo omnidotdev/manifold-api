@@ -6,6 +6,7 @@ import { markTokenUsed, resolveActiveToken } from "lib/auth/activeToken";
 import { verifyGatekeeperToken } from "lib/auth/gatekeeperToken";
 import { isPlatformToken } from "lib/auth/platformTokens";
 import { AUTH_BASE_URL, CLAIMS_NAMESPACE } from "lib/config/env.config";
+import describeError from "lib/logging/describeError";
 
 import type { ResolveUserFn } from "@envelop/generic-auth";
 import type { JWTPayload } from "jose";
@@ -198,9 +199,9 @@ const createResolveUser =
       };
     } catch (err) {
       if (err instanceof AuthenticationError) {
-        console.error(`[Auth] ${err.code}: ${err.message}`);
+        console.error("[Auth]", err.code);
       } else {
-        console.error("[Auth] Unexpected error:", err);
+        console.error("[Auth] Unexpected error:", describeError(err));
       }
 
       return null;

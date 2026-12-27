@@ -4,6 +4,7 @@
  */
 
 import { waitForToken } from "lib/federation/rateLimiter";
+import namedError from "lib/logging/namedError";
 
 import type {
   ClawHubSkillItem,
@@ -38,7 +39,11 @@ const rateLimitedFetch = async (
   url: string,
 ): Promise<Response> => {
   const allowed = await waitForToken(sourceId, rpm);
-  if (!allowed) throw new Error(`Rate limit exceeded for source ${sourceId}`);
+  if (!allowed)
+    throw namedError(
+      "SourceRateLimited",
+      `Rate limit exceeded for source ${sourceId}`,
+    );
 
   return fetch(url);
 };
@@ -78,8 +83,10 @@ const listSkills = async (
   const res = await rateLimitedFetch(sourceId, rpm, url);
 
   if (!res.ok) {
-    throw new Error(
+    throw namedError(
+      "ListSkillsFailed",
       `ClawHub listSkills failed: ${res.status} ${res.statusText}`,
+      res.status,
     );
   }
 
@@ -111,8 +118,10 @@ const getSkillContent = (
     if (res.status === 404) return null;
 
     if (!res.ok) {
-      throw new Error(
+      throw namedError(
+        "GetSkillContentFailed",
         `ClawHub getSkillContent failed: ${res.status} ${res.statusText}`,
+        res.status,
       );
     }
 
