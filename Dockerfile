@@ -6,7 +6,7 @@ WORKDIR /app
 # Trivy vulnerability scanner (static binary copied from the official image).
 # Inert unless SCAN_ENABLED=true; the scan worker no-ops when trivy is absent,
 # so this only makes the runtime scan-capable, it does not turn scanning on.
-FROM aquasec/trivy:0.72.0 AS trivy
+FROM aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 AS trivy
 
 # Build
 FROM base AS builder
